@@ -74,3 +74,5 @@
 - 원본 SHA-256, DolphinTool 다운로드/검증/압축 해제, 변환, 결과 SHA-256, 라이브러리 등록을 구분. 변환 진행률은 ISO 출력 파일 크기 기반 추정치이며 검증 완료 전 작업 완료로 표시하지 않는다.
 - 해시 계산 읽기 버퍼를 4 MiB로 변경. 기존 무스크럽 변환, 검증, 중복 검사 및 원본 보존 유지. 실제 대용량 상용 게임의 속도 향상은 측정하지 않음.
 - 크기를 알 수 없는 단계는 퍼센트 대신 동작 중 표시. 다른 파일 등록 작업에도 단계 표시 적용.
+
+- v0.6.3 Windows 테스트/빌드 및 릴리스 자산 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46709485904) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.6.3). 소스 커밋 532848dbac0bfde7aa8b90106d4ef18447699902. 실제 대용량 Wii 게임 변환 속도 실측 미실시.

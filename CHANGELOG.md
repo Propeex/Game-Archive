@@ -1,6 +1,7 @@
 # Changelog
 
-## 0.6.3 — 배포 검증 진행 중
+## 0.6.3 — 2026-12-02 (GitHub 배포 완료)
+- Windows CI 테스트/빌드 성공, [릴리스 ZIP 및 체크섬](https://github.com/Propeex/Game-Archive/releases/tag/v0.6.3) 업로드 확인. [CI 기록](https://github.com/Propeex/Game-Archive/actions/runs/46709485904). 실제 대용량 게임의 변환 속도 실측은 미실시.
 - Wii RVZ 자동 ISO 변환 시 하단 실시간 진행 표시: 현재 단계, 파일명, 처리량/전체 크기, 백분율 및 측정 가능한 경우 속도/현재 단계 예상 잔여 시간.
 - 원본 SHA-256, DolphinTool 다운로드/검증/압축 해제, 변환, 결과 SHA-256, 라이브러리 등록을 구분. 변환 진행률은 ISO 출력 파일 크기 기반 추정치이며 검증 완료 전 작업 완료로 표시하지 않는다.
 - 해시 계산 읽기 버퍼를 4 MiB로 변경. 기존 무스크럽 변환, 검증, 중복 검사 및 원본 보존 유지. 실제 대용량 상용 게임의 속도 향상은 측정하지 않음.
