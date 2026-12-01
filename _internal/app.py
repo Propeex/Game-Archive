@@ -418,10 +418,11 @@ class Main(QMainWindow):
         try:
             if current.is_file():entries=ctr_seeddb_entries(current)
         except (ValueError,OSError):pass
-        info=QLabel(f'현재 등록: {len(entries)}개 Title ID' if entries else '현재 유효한 로컬 seeddb 미등록');info.setWordWrap(True);layout.addWidget(info)
+        builtin=ctr_builtin_seeddb()
+        info=QLabel(f'기본 내장: {len(builtin):,}개 · 추가 등록: {len(entries):,}개 · 전체 고유 Title ID: {len(set(builtin)|set(entries)):,}개');info.setWordWrap(True);layout.addWidget(info)
         if required_title is not None:
             target=QLabel(f'필요한 Title ID: {required_title:016X}\n기존 파일에 해당 항목이 없거나 검증되지 않았습니다. 다른 올바른 파일을 선택하세요.');target.setWordWrap(True);target.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse);layout.addWidget(target)
-        guide=QLabel('일부 3DS 게임은 Boot9 외에 게임별 seed가 필요합니다. 이미 보유한 seeddb.bin을 등록하거나, 본인 3DS의 GodMode9에서 HOME → More... → Build support files 메뉴를 이용해 seeddb.bin을 생성하세요. 생성된 파일을 PC로 옮긴 후 등록하면 됩니다. 해당 게임의 seed가 포함되어 있어야 합니다.');guide.setWordWrap(True);layout.addWidget(guide)
+        guide=QLabel('일부 3DS 게임은 Boot9 외에 게임별 seed가 필요합니다. 기본 내장 자료에 해당 게임이 없을 때만 추가 등록이 필요합니다. 이미 보유한 seeddb.bin을 등록하거나, 본인 3DS의 GodMode9에서 HOME → More... → Build support files 메뉴를 이용해 seeddb.bin을 생성하세요. 생성된 파일을 PC로 옮긴 후 등록하면 됩니다. 해당 게임의 seed가 포함되어 있어야 합니다.');guide.setWordWrap(True);layout.addWidget(guide)
         layout.addWidget(button('GodMode9 공식 안내',lambda:QDesktopServices.openUrl(QUrl('https://github.com/d0k3/GodMode9#support-file-handling'))))
         status=QLabel('');status.setWordWrap(True);layout.addWidget(status)
         bb=QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel);register=bb.addButton('seeddb.bin 등록',QDialogButtonBox.ButtonRole.ActionRole);layout.addWidget(bb)
@@ -439,7 +440,7 @@ class Main(QMainWindow):
         intro=QLabel('Boot9는 3DS의 ARM9 부트 ROM입니다. 암호화된 CIA/3DS 파일을 PC에서 처리하려면 본인 기기에서 추출한 boot9.bin 또는 boot9_prot.bin을 한 번 등록해야 합니다.');intro.setWordWrap(True);layout.addWidget(intro)
         guide=QLabel('준비: boot9strap으로 GodMode9을 실행할 수 있는 3DS\n\n1. 본체 전원을 끄고 START를 누른 채 켜서 GodMode9을 실행합니다.\n2. [M:] MEMORY VIRTUAL에서 boot9.bin을 선택합니다.\n3. A를 눌러 Copy to 0:/gm9/out을 선택합니다.\n4. 전원을 끄고 SD 카드의 gm9/out/boot9.bin을 PC로 복사합니다.\n5. 아래 파일 등록 버튼으로 해당 파일을 선택합니다. 이미 추출해 둔 파일도 사용할 수 있습니다.');guide.setWordWrap(True);guide.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse);layout.addWidget(guide)
         links=QHBoxLayout();links.addWidget(button('시스템 파일 추출 안내',lambda:QDesktopServices.openUrl(QUrl('https://ihaveamac.github.io/dump.html'))));links.addWidget(button('GodMode9 사용 안내',lambda:QDesktopServices.openUrl(QUrl('https://3ds.hacks.guide/ko_KR/godmode9-usage.html'))));layout.addLayout(links)
-        note=QLabel('등록된 파일은 이 PC에만 저장됩니다. 이후 SD 카드나 개별 키 입력은 필요 없습니다. OTP 등 다른 시스템 파일은 첨부하지 마세요. 일부 게임은 seeddb.bin이 추가로 필요할 수 있습니다.');note.setWordWrap(True);layout.addWidget(note)
+        note=QLabel('등록된 파일은 이 PC에만 저장됩니다. 이후 SD 카드나 개별 키 입력은 필요 없습니다. OTP 등 다른 시스템 파일은 첨부하지 마세요. 게임별 seed는 기본 내장 데이터베이스에서 자동으로 찾습니다. 내장 자료에 없는 게임만 추가 seeddb.bin 등록이 필요할 수 있습니다.');note.setWordWrap(True);layout.addWidget(note)
         status=QLabel('');status.setWordWrap(True);layout.addWidget(status)
         result={'path':None};bb=QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel);register=bb.addButton('Boot9 파일 등록',QDialogButtonBox.ButtonRole.ActionRole)
         def choose():

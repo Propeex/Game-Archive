@@ -131,3 +131,12 @@
 - 등록된 seeddb에 해당 게임의 Title ID가 없는 경우 등록 자체의 성공과 필요한 seed의 존재 여부를 구분해 안내. 확인 버튼으로 오류 창을 닫으면 자동 재등록 창을 열지 않음.
 - 오류 창의 '다른 seeddb 등록' 버튼은 선택 사항. 해당 Title ID를 포함하지 않는 파일을 다시 선택하면 등록하지 않고 구체적으로 안내. 기존 로컬 DB는 유지하며 필요한 파일을 선택했을 때 병합.
 - 설정의 seeddb 등록 창에서 현재 로컬 항목 수 확인. 실제 사용자 게임의 seed는 자동 생성하거나 다운로드하지 않음. 필요한 seed가 없는 경우 본인 게임의 올바른 복호화 자료 또는 복호화된 백업이 필요.
+
+- v0.9.3 배포 완료: https://github.com/Propeex/Game-Archive/actions/runs/46723798439
+
+## v0.9.4
+- 사용자가 제공한 ihaveamac/3DS-rom-tools 공개 seeddb 스냅샷(59,568바이트, 1,861개 고유 Title ID)을 내장. 첨부본과 원본 Git blob 일치 확인. SHA-256 ccdcea5e4465194158737462436ec10ae48669dd961902282ac2861e260d03c9.
+- 이전 오류의 Title ID 00040000001BFC00 포함 확인. 사용자 로컬 seed 우선, 내장 DB 보조. 실제 NCCH seed 검증값이 일치해야만 사용.
+- Boot9는 포함하지 않으며 최초 사용자 기기 추출/등록 유지. 기존 등록 파일 및 게임 원본 유지. 추가 seeddb 등록 가능.
+- 출처: https://github.com/ihaveamac/3DS-rom-tools/blob/master/seeddb/seeddb.bin (원본 저장소 별도 라이선스 표기 확인되지 않음. 내장 자료는 사용자가 명시적으로 제공한 공개 데이터 스냅샷에 한정.)
+- 실제 사용자 CIA 복호화/구동은 미검증.

@@ -471,7 +471,7 @@ class Tests(unittest.TestCase):
         h=bytearray(512);h[0x118:0x120]=tid.to_bytes(8,'little');h[0x18f]=0x20
         h[0x114:0x118]=hashlib.sha256(seed+h[0x118:0x120]).digest()[:4]
         keys={'boot9':str(data/'boot9.bin'),'seeddb':str(saved)}
-        with patch('pyctr.util.config_dirs',[]):
+        with patch('pyctr.util.config_dirs',[]),patch('core.ctr_builtin_seeddb',return_value={}):
             self.assertEqual(ctr_seed_for_header(h,keys),seed)
             h[0x114:0x118]=bytes(4)
             with self.assertRaisesRegex(ValueError,'검증값 불일치'):ctr_seed_for_header(h,keys)
@@ -481,4 +481,19 @@ class Tests(unittest.TestCase):
         p.write_bytes(bytes(16))
         with self.assertRaises(ValueError):ctr_register_seeddb(p,data)
         self.assertEqual(ctr_seeddb_entries(saved),{tid:seed,tid+1:bytes(16)})
+    def test_builtin_seeddb_lookup(self):
+        from unittest.mock import patch
+        entries=ctr_builtin_seeddb();self.assertEqual(len(entries),1861)
+        tid=0x00040000001BFC00;self.assertIn(tid,entries)
+        h=bytearray(512);h[0x118:0x120]=tid.to_bytes(8,'little');h[0x18f]=0x20
+        h[0x114:0x118]=hashlib.sha256(entries[tid]+h[0x118:0x120]).digest()[:4]
+        keys={'boot9':str(self.base/'not_needed_for_seed_lookup.bin')}
+        with patch('pyctr.util.config_dirs',[]):
+            self.assertTrue(ctr_seed_for_header(h,keys)==entries[tid])
+            bad=self.base/'seeddb.bin';bad.write_bytes(bytes([1])+bytes(15)+tid.to_bytes(8,'little')+bytes(16)+bytes(8))
+            self.assertTrue(ctr_seed_for_header(h,keys)==entries[tid])
+            h[0x114:0x118]=bytes(4)
+            with self.assertRaisesRegex(ValueError,'검증값 불일치'):ctr_seed_for_header(h,keys)
+        with patch('core.CTR_PUBLIC_SEEDDB_SHA256','0'*64):
+            with self.assertRaisesRegex(ValueError,'무결성'):ctr_builtin_seeddb()
 if __name__=='__main__':unittest.main(verbosity=2)

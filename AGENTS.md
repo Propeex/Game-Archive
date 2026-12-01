@@ -47,3 +47,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.2: ctr_seeddb_entries/ctr_register_seeddb/ctr_seed_for_header로 로컬 seeddb 등록, 병합, 타이틀별 검증. 오류에 키 값은 표시하지 않는다. Main.seeddb_guide()에서 사용자 로컬 파일 등록. 암호화 자료를 릴리스에 포함하지 않는다.
 
 - v0.9.3: seeddb 미등록/누락/검증 불일치 구분. 오류의 확인 버튼은 종료만 수행하며 별도 등록 버튼으로만 안내 창을 연다. 필요한 Title ID가 없는 파일을 다시 등록하지 않는다.
+
+- v0.9.4: 사용자 명시 제공 및 공개 원본 일치 확인한 seeddb 스냅샷만 core.py에 내장. 개인 기기 Boot9, 추가 seeddb 및 기타 사용자 파일 업로드 금지 유지. 로컬 seed 우선, SHA-256 및 NCCH 검증값 검사. 출처/라이선스 미표기 기록.

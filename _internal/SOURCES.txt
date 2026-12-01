@@ -487,3 +487,5 @@ AES implementation: https://github.com/Legrandin/pycryptodome
 HackingToolkit9DS V12 layout reference: https://github.com/Asia81/HackingToolkit9DS/tree/master/PackEnglishV12
 PyCTR 0.7.1: https://github.com/ihaveamac/pyctr/tree/v0.7.1 (MIT)
 GodMode9: https://github.com/d0k3/GodMode9 (3DS device utility, not bundled)
+
+Public seeddb snapshot (user-provided, matching upstream Git blob 223e0e9f7b9bac59b25a254d097bc4feb0269231): https://github.com/ihaveamac/3DS-rom-tools/blob/master/seeddb/seeddb.bin ; upstream license unspecified.
