@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.6 — 배포 검증 진행 중
+- BIOS 목록 보강: 50개 기종, 129개 고유 MD5 항목(기종별 중복 포함) 및 4개 ZIP 내부 ROM 검증 세트. Libretro 공식 문서, Batocera 검사 목록 및 DuckStation 참조. 지역/버전별 보관 목록으로 실제 구동 필수 조건과 다름. 3DS/NSW/NSW2/PS3/WIIU 및 검증 항목 없는 기종의 BIOS 탭/안내 숨김. 기존 파일은 삭제하지 않음. DS/DSi 개인별 펌웨어/NAND 등 변동 덤프의 범용 검증 미지원.
+- CIA 재조립: makerom이 추가 CFA의 Program ID와 서명을 변경할 때 해당 제한된 헤더 변경만 허용. 본편 및 실제 데이터, 나머지 헤더, TMD SHA-256/버전/길이 검사 유지. 오류에 콘텐츠 인덱스 및 실패 단계 표시. 실제 사용자 CIA는 미검증.
+
 ## 0.9.5 — 2026-12-02 (배포 완료; Windows CI 54개 통과)
 - [CI](https://github.com/Propeex/Game-Archive/actions/runs/46725311446) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.5). ZIP(1,253,446바이트) 및 SHA-256 체크섬 업로드 확인. 비모달 편집 창, 메인 화면 접근 및 종료 보호 UI 테스트 통과. 실제 사용자 Windows 탐색기 드래그 동작은 별도 확인 필요.
 - CIA 분해 완료 후 수동 편집 창을 비모달(NonModal)로 변경. 메인 화면과 한글패치 탭에서 파일을 탐색/드래그해 외부로 꺼낼 수 있음. 분해 후 기존 한글패치 탭이 있으면 자동 이동.

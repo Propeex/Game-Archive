@@ -112,26 +112,263 @@ DSIWARE|DSi웨어|DSiWare|nds dsi|0'''
 PLATFORMS={}
 for line in RAW.splitlines():
     code,ko,alias,ext,keep=line.split('|'); PLATFORMS[code]={'ko':ko,'alias':alias,'ext':ext.split(),'keep':keep=='1'}
-# Core-specific examples, not universal. Filename/MD5 pairs; alternative groups are OR.
+# Collection reference metadata only; not a universal emulator requirement.
 BIOS={
-'PS1': [('scph5500.bin','8dd7d5296a650fac7319bce665a6a53c'),('scph5501.bin','490f666e1afb15b7362b406ed1cea246'),('scph5502.bin','32736f17079d0b2b7024407c39bd3050'),('PSXONPSP660.bin','c53ca5908936d412331790f4426c6c33'),('ps1_rom.bin','81bbe60ba7a3d1cea1d48c14cbcc647b')],
-'GBA':[('gba_bios.bin','a860e8c0b6d573d191e4ec7db1b1e4f6')],
-'GB':[('gb_bios.bin','32fbbd84168d3482956eb3c5051637f5')],
-'GBC':[('gbc_bios.bin','dbfce9db9deaa2567f6a84fde55f9680')],
-'FDS':[('disksys.rom','ca30b50f880eb660a320674ed365ef7a')],
-'SS':[('sega_101.bin','85ec9ca47d8f6807718151cbcca8b964'),('mpr-17933.bin','3240872c70984b6cbfda1586cab68dbe')],
-'DC':[('dc_boot.bin','e10c53c2f8b90bab96ead2d368858623')],
-'NDS':[('bios7.bin','df692a80a5b1bc90728bc3dfc76cd948'),('bios9.bin','a392174eb3e572fed6447e956bde4b25'),('firmware.bin','')],
-'PCECD':[('syscard3.pce','38179df8f4ac870017db21ebcbf53114')],
-'SCD':[('bios_CD_J.bin','278a9397d192149e84e820ac621a8edd'),('bios_CD_U.bin','2efd74e3232ff260e371b99f84024f7f'),('bios_CD_E.bin','e66fa1dc5820d254611fdcdba0662372')],
-'PCFX':[('pcfx.rom','08e36edbea28a017f79f8d4f7ff9b6d7')],
-'3DO':[('panafz10.bin','51f2f43ae2f3508a14d9f56597e2d3ce')],
-'NG':[('neogeo.zip','')], 'NGCD':[('neocd.bin','')], 'PS2':[('PS2 BIOS (사용자 덤프)','')],
-'MSX':[('MSX.ROM','')], 'MSX2':[('MSX2.ROM','')], 'X68K':[('iplrom.dat','')], 'PC98':[('bios.rom','')], 'AMIGA':[('kick.rom','')], 'CD32':[('kick.rom','')], 'CDI':[('cdimono1.zip','')], 'INTV':[('exec.bin',''),('grom.bin','')], 'CV':[('coleco.rom','')], 'LYNX':[('lynxboot.img','')], 'NAOMI':[('naomi.zip','')], 'ATOMIS':[('awbios.zip','')], 'DSI':[('dsi_bios7.bin',''),('dsi_bios9.bin',''),('dsi_firmware.bin',''),('dsi_nand.bin','')], '64DD':[('64DD IPL ROM','')], 'PS3':[('PS3UPDAT.PUP','')], '3DS':[('시스템 파일 (에뮬레이터별)','')], 'NSW':[('시스템 펌웨어 (에뮬레이터별)','')], 'WIIU':[('시스템 파일 (에뮬레이터별)','')]
+    "3DO": [("panafz10.bin","51f2f43ae2f3508a14d9f56597e2d3ce"),("panafz1.bin","f47264dd47fe30f73ab3c010015c155b"),("goldstar.bin","8639fd5e549bd6238cfee79e3e749114"),("panafz1j.bin","a496cfdded3da562759be3561317b605"),("sanyotry.bin","35fa1a1ebaaeea286dc5cd15487c13ea"),("panafz10e-anvil.bin","a48e6746bd7edec0f40cff078f0bb19f")],
+    "64DD": [("IPL_JAP.n64","8d3d9f294b6e174bc7b1d2fd1c727530"),("IPL_USA.n64","37c36e4286d36892a9fc70eafe4104be")],
+    "A5200": [("5200.rom","281f20ea4320404ec820fb7ec0693b38")],
+    "A7800": [("7800 BIOS (U).rom","0763f1ffb006ddbe32e52d497ee848ae")],
+    "A8": [("ATARIOSA.ROM","eb1f32f5d9f382db1bbfb8d7f9cb343a"),("ATARIOSB.ROM","4177f386a3bac989a981d3fe3388cb6c"),("ATARIXL.ROM","06daac977823773a3eea3422fd26a703"),("ATARIBAS.ROM","0bac0c6a50104045d902df4503a4c30b"),("ATARIOSB_alt.ROM","a3e8d617c95d08031fe1b20d541434b2")],
+    "AMIGA": [("kick31034.A1000","0b8442c311caa54fb12ec88eaaa9facf"),("kick32034.A1000","1fa1f93d3d7b51271dd1356b8b2b45a9"),("kick33180.A500","85ad74194e87c08904327de1a9443b7a"),("kick34005.A500","82a21c1890cae844b3df741f2762d48d"),("kick37175.A500","dc10d7bdd1b6f450773dfb558477c230"),("kick37350.A600","465646c9b6729f77eea5314d1f057951"),("kick40063.A600","e40a5dfb3d017ba8779faba30cbd1c8e"),("kick39106.A1200","b7cc148386aa631136f510cd29e42fc3"),("kick40068.A1200","646773759326fbac3b2311fd8c8793ee"),("kick39106.A4000","9b8bdd5a3fd32c2a5a6f5b1aefc799a5"),("kick40068.A4000","9bdedde6a4f33555b4a270c8ca53297d")],
+    "AST": [("tos.img","c1c57ce48e8ee4135885cee9e63a68a2"),("tos104uk.img","036c5ae4f885cbf62c9bed651c6c58a8"),("tos104us.img","736adb2dc835df4d323191fdc8926cc9"),("tos206uk.img","e690bec90d902024beed549d22150755"),("tos206us.img","c9093f27159e7d13ac0d1501a95e53d4")],
+    "ATOMIS": [("awbios.zip","85254fbe320ca82a768ec2c26bb08def")],
+    "CD32": [("kick40060.CD32","5f8924d013dd57a89cf349f4cdedc6b1"),("kick40060.CD32.ext","bb72565701b1b6faece07d68ea5da639"),("kick40060_combined.CD32","f2f241bf094168cfb9e7805dc2856433")],
+    "CHAF": [("sl31253.bin","ac9804d4c0e9d07e33472e3726ed15c3"),("sl31254.bin","da98f4bb3242ab80d76629021bb27585"),("sl90025.bin","95d339631d867c8f1d15a5f2ec26069d")],
+    "CV": [("coleco.rom","2c66f5911e5b42b8ebe113403548eee7")],
+    "DC": [("dc_boot.bin","e10c53c2f8b90bab96ead2d368858623")],
+    "DSI": [("dsi_bios7.bin","559dae4ea78eb9d67702c56c1d791e81"),("dsi_bios9.bin","87b665fce118f76251271c3732532777"),("dsi_firmware.bin","74f23348012d7b3e1cc216c47192ffeb")],
+    "DSIWARE": [("dsi_bios7.bin","559dae4ea78eb9d67702c56c1d791e81"),("dsi_bios9.bin","87b665fce118f76251271c3732532777"),("dsi_firmware.bin","74f23348012d7b3e1cc216c47192ffeb")],
+    "EPOCH": [("upd7801g.s01","635a978fd40db9a18ee44eff449fc126")],
+    "FDS": [("disksys.rom","ca30b50f880eb660a320674ed365ef7a")],
+    "FMT": [("FMT_DIC.ROM","8fa4e553f28cfc0c30a0a1e589799942"),("FMT_DOS.ROM","0585b19930d4a7f4c71bcc8a33746588"),("FMT_F20.ROM","ac0c7021e9bf48ca84b51ab651169a88"),("FMT_FNT.ROM","b91300e55b70227ce98b59c5f02fa8dd"),("FMT_SYS.ROM","86fb6f7280689259f0ca839dd3dd6cde")],
+    "GB": [("gb_bios.bin","32fbbd84168d3482956eb3c5051637f5")],
+    "GBA": [("gba_bios.bin","a860e8c0b6d573d191e4ec7db1b1e4f6")],
+    "GBC": [("gbc_bios.bin","dbfce9db9deaa2567f6a84fde55f9680")],
+    "GC": [("gc-ntsc-12.bin","b17148254a5799684c7d783206504926"),("gc-pal-12.bin","db92574caab77a7ec99d4605fd6f2450")],
+    "GG": [("bios.gg","672e104c3be3a238301aceffc3b23fd6")],
+    "GP32": [("gp32166m.bin","f78092f15f6ffe15975901ee4e92c680")],
+    "INTV": [("exec.bin","62e761035cb657903761800f4437b8af"),("grom.bin","0cd5946c6473e42e8e4c2137785e427f")],
+    "JAGCD": [("Jaguar CD BIOS.j64","77cd95c7ad06a39f4c59995094aa10f9"),("Jaguar Developer CD BIOS.j64","578de34498cb9a40c5368b6f5ca80484")],
+    "LYNX": [("lynxboot.img","fcd403db69f54290b51035d82f835e7b")],
+    "MD": [("bios_MD.bin","45e298905a08f9cfb38fd504cd6dbc84")],
+    "MSX": [("MSX.ROM","364a1a579fe5cb8dba54519bcfcdac0d")],
+    "MSX2": [("MSX2.ROM","ec3a01c91f24fbddcbcab0ad301bc9ef"),("MSX2EXT.ROM","2183c2aff17cf4297bdb496de78c2e8a"),("MSX2P.ROM","847cc025ffae665487940ff2639540e5"),("MSX2PEXT.ROM","7c8243c71d8f143b2531f01afa6a05dc")],
+    "NAOMI": [("naomi.zip","eb4099aeb42ef089cfe94f8fe95e51f6")],
+    "NDS": [("bios7.bin","df692a80a5b1bc90728bc3dfc76cd948"),("bios9.bin","a392174eb3e572fed6447e956bde4b25"),("firmware.bin","94bc5094607c5e6598d50472c52f27f2")],
+    "NG": [("neogeo.zip","dffb72f116d36d025068b23970a4f6df")],
+    "NGCD": [("neocd_f.rom","8834880c33164ccbe6476b559f3e37de"),("neocd_sf.rom","043d76d5f0ef836500700c34faef774d"),("neocd_t.rom","de3cf45d227ad44645b22aa83b49f450"),("neocd_st.rom","f6325a33c6d63ea4b9162a3fa8c32727"),("neocd_z.rom","11526d58d4c524daef7d5d677dc6b004"),("neocd_sz.rom","971ee8a36fb72da57aed01758f0a37f5"),("front-sp1.bin","5c2366f25ff92d71788468ca492ebeca"),("top-sp1.bin","122aee210324c72e8a11116e6ef9c0d0"),("neocd.bin","f39572af7584cb5b3f70ae8cc848aba2"),("uni-bioscd.rom","08ca8b2dba6662e8024f9e789711c6fc")],
+    "ODYSSEY2": [("o2rom.bin","562d5ebf9e030a40d6fabfc2f33139fd"),("c52.bin","f1071cdb0b6b10dde94d3bc8a6146387"),("g7400.bin","c500ff71236068e0dc0d0603d265ae76"),("jopac.bin","279008e4a0db2dc5f1c048853b033828")],
+    "PC88": [("N88.ROM","4f984e04a99d56c4cfe36115415d6eb8"),("N88SUB.ROM","793f86784e5608352a5d7f03f03e0858"),("N88N.ROM","2ff07b8769367321128e03924af668a0"),("N88KNJ1.ROM","d81c6d5d7ad1a4bbbd6ae22a01257603"),("N88EXT0.ROM","d675a2ca186c6efcd6277b835de4c7e5"),("N88EXT1.ROM","e844534dfe5744b381444dbe61ef1b66"),("N88EXT2.ROM","6548fa45061274dee1ea8ae1e9e93910"),("N88EXT3.ROM","fc4b76a402ba501e6ba6de4b3e8b4273")],
+    "PC98": [("BIOS.ROM","e246140dec5124c5e404869a84caefce"),("FONT.ROM","2af6179d7de4893ea0b705c00e9a98d6"),("SOUND.ROM","caf90f22197aed6f14c471c21e64658d"),("ITF.ROM","e9fc3890963b12cf15d0a2eea5815b72"),("font.bmp","7da1e5b7c482d4108d22a5b09631d967")],
+    "PCECD": [("syscard3.pce","38179df8f4ac870017db21ebcbf53114")],
+    "PCFX": [("pcfx.rom","08e36edbea28a017f79f8d4f7ff9b6d7")],
+    "POKEMINI": [("bios.min","1e4fb124a3a886865acb574f388c803d")],
+    "PS1": [("scph5500.bin","8dd7d5296a650fac7319bce665a6a53c"),("scph5501.bin","490f666e1afb15b7362b406ed1cea246"),("scph5502.bin","32736f17079d0b2b7024407c39bd3050"),("PSXONPSP660.bin","c53ca5908936d412331790f4426c6c33"),("ps1_rom.bin","81bbe60ba7a3d1cea1d48c14cbcc647b"),("scph101.bin","6e3735ff4c7dc899ee98981385f6f3d0"),("scph1001.bin","924e392ed05558ffdb115408c263dccf"),("scph7001.bin","1e68c231d0896b7eadcad1d7d8e76129")],
+    "PS2": [("ps2-0230a-20080220.bin","21038400dc633070a78ad53090c53017"),("ps2-0120j-20001027-185015.bin","f63bc530bd7ad7c026fcd6f7bd0d9525"),("ps2-0120e-20000902-234321.bin","b7fa11e87d51752a98b38e3e691cbf17")],
+    "SCD": [("bios_CD_J.bin","278a9397d192149e84e820ac621a8edd"),("bios_CD_U.bin","2efd74e3232ff260e371b99f84024f7f"),("bios_CD_E.bin","e66fa1dc5820d254611fdcdba0662372"),("bios_CD_U_alt.bin","854b9150240a198070150e4566ae1290")],
+    "SMS": [("bios.sms","840481177270d5642a14ca71ee72844c"),("bios_J.sms","24a519c53f67b00640d0048ef7089105")],
+    "SS": [("sega_101.bin","85ec9ca47d8f6807718151cbcca8b964"),("mpr-17933.bin","3240872c70984b6cbfda1586cab68dbe"),("saturn_bios.bin","af5828fdff51384f99b3c4926be27762")],
+    "X68K": [("iplrom.dat","7fd4caabac1d9169e289f0f7bbf71d8e"),("cgrom.dat","cb0a5cfcf7247a7eab74bb2716260269")],
+    "XBOX": [("mcpx_1.0.bin","d49c52a4102f6df7bcf8d0617ac475ed")],
 }
-OPTIONAL={'GB','GBC','GBA','DC','NDS','DSI','PS1','NAOMI','ATOMIS','CV','LYNX','MSX','MSX2','3DS','NSW','WIIU'}
+# Known ZIP member checks (compression changes do not affect validation).
+BIOS_ZIP={
+  "CDI": {
+    "cdimono1.zip": {
+      "cdi200.rom": "2969341396aa61e0143dc2351aaa6ef6",
+      "cdi220.rom": "ac80a92c988ce07fbd6a8f21ded34cf1",
+      "cdi220b.rom": "ac0d468be366779c9df633be98da250a",
+      "zx405037p__cdi_servo_2.1__b43t__llek9215.mc68hc705c8a_withtestrom.7201": "3e59b8a9a423d3ecd612a32fe4e2d748",
+      "zx405042p__cdi_slave_2.0__b43t__zzmk9213.mc68hc705c8a_withtestrom.7206": "3d20cf7550f1b723158b42a1fd5bac62"
+    }
+  },
+  "FM7": {
+    "fm7.zip": {
+      "boot_bas.rom": "9f9b7d5615ecdbde2cd26e9306ffef13",
+      "boot_dos_a.rom": "18a461ccaf7ef4e8ecad58cecd3a24b3",
+      "fbasic300.rom": "6a5da0404b7ee338df9002cdcabc3068",
+      "kanji.rom": "a330817f8f7ced752a7bcc8dfba8fd2e",
+      "subsys_c.rom": "d19ed5923aaae2ec43dffe7a0daa80cb"
+    }
+  },
+  "BBC": {
+    "bbcb.zip": {
+      "basic1.rom": "521a197d3623682825f1042c1350feb4",
+      "basic2.rom": "2cc67be4624df4dc66617742571a8e3d",
+      "os01.rom": "0cad3d0cf0d111aca2b158b9b605913f",
+      "os092.rom": "46f920a170e88bab7faa96cf80b84324",
+      "os10.rom": "0199bac73f1dbca291582834a3e61122",
+      "os12.rom": "0a59a5ba15fe8557b5f7fee32bbd393a",
+      "phroma.bin": "35e9ab10bcf016bd24b4c716add009b9"
+    }
+  },
+  "TI99": {
+    "ti99_4a.zip": {
+      "994a_grom0.u500": "9bb51dfab49b9a7cf832cc1fb6f203e6",
+      "994a_grom1.u501": "7f1864c3dac31c86e2ae6ce43ccead07",
+      "994a_grom2.u502": "a1f77a07243a334e13509a89bff944f2",
+      "994a_rom_hb.u610": "6f495eef767b3f2821a2ec32d0047891",
+      "994a_rom_lb.u611": "0dcb961cf84c69b2171a565427c7c6c7"
+    }
+  }
+}
+OPTIONAL=set(["GB","GBC","GBA","DC","NDS","DSI","DSIWARE","PS1","NAOMI","ATOMIS","CV","LYNX","MSX","MSX2","GC","SMS","GG","MD","A7800","POKEMINI","JAGCD"])
 ALL_REQUIRED={'NDS','DSI','INTV'}
-SOURCES={'PS1':'beetle_psx','SS':'beetle_saturn','DC':'flycast','NDS':'melonds','FDS':'mesen','PCECD':'beetle_pce_fast','GBA':'mgba','GB':'gambatte','GBC':'gambatte','SCD':'picodrive','NG':'geolith'}
+SOURCES={
+  "PS1": [
+    "https://docs.libretro.com/library/bios/",
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "GBA": [
+    "https://docs.libretro.com/library/bios/"
+  ],
+  "GB": [
+    "https://docs.libretro.com/library/bios/"
+  ],
+  "GBC": [
+    "https://docs.libretro.com/library/bios/"
+  ],
+  "FDS": [
+    "https://docs.libretro.com/library/bios/"
+  ],
+  "SS": [
+    "https://docs.libretro.com/library/bios/",
+    "https://docs.libretro.com/library/kronos/"
+  ],
+  "DC": [
+    "https://docs.libretro.com/library/bios/"
+  ],
+  "NDS": [
+    "https://docs.libretro.com/library/bios/",
+    "https://wiki.batocera.org/systems:nds"
+  ],
+  "PCECD": [
+    "https://docs.libretro.com/library/bios/"
+  ],
+  "SCD": [
+    "https://docs.libretro.com/library/bios/",
+    "https://docs.libretro.com/library/genesis_plus_gx/"
+  ],
+  "PCFX": [
+    "https://docs.libretro.com/library/bios/"
+  ],
+  "3DO": [
+    "https://docs.libretro.com/library/bios/",
+    "https://docs.libretro.com/library/opera/"
+  ],
+  "A5200": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "A8": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems",
+    "https://docs.libretro.com/library/atari800/"
+  ],
+  "AST": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "LYNX": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "INTV": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "NG": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "NGCD": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "X68K": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "PC88": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "PC98": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "MSX": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "MSX2": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems",
+    "https://docs.libretro.com/library/fmsx/"
+  ],
+  "NAOMI": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "ATOMIS": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "FMT": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "CHAF": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "EPOCH": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "GP32": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "CV": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "XBOX": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "DSI": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "PS2": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems",
+    "https://github.com/stenzek/duckstation/blob/master/src/core/bios.cpp"
+  ],
+  "ODYSSEY2": [
+    "https://docs.libretro.com/library/o2em/"
+  ],
+  "SMS": [
+    "https://docs.libretro.com/library/genesis_plus_gx/"
+  ],
+  "GG": [
+    "https://docs.libretro.com/library/gearsystem/"
+  ],
+  "MD": [
+    "https://docs.libretro.com/library/genesis_plus_gx/"
+  ],
+  "POKEMINI": [
+    "https://docs.libretro.com/library/pokemini/"
+  ],
+  "A7800": [
+    "https://docs.libretro.com/library/prosystem/"
+  ],
+  "JAGCD": [
+    "https://docs.libretro.com/library/virtual_jaguar/"
+  ],
+  "AMIGA": [
+    "https://docs.libretro.com/library/puae/"
+  ],
+  "CD32": [
+    "https://docs.libretro.com/library/puae/"
+  ],
+  "GC": [
+    "https://wiki.batocera.org/systems:gamecube"
+  ],
+  "64DD": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems",
+    "https://github.com/kaylh/RetroBat-Wiki/blob/master/systems-and-emulators/supported-game-systems/game-consoles/nintendo-game-consoles/nintendo-64-disk-drive.md"
+  ],
+  "CDI": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "FM7": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "BBC": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "TI99": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ],
+  "DSIWARE": [
+    "https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems"
+  ]
+}
+
+def bios_supported(code):
+    return any(h for _,h in BIOS.get(code,[])) or bool(BIOS_ZIP.get(code))
+
 def label(code):
     return f"{PLATFORMS[code]['ko']} ({code})" if code in PLATFORMS else code
 

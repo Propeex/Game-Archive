@@ -55,3 +55,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 ## 필수 완료 기준 (사용자 명시 요청)
 - 모든 프로그램 변경 작업은 코드 커밋만으로 완료 처리하지 않는다. 버전 증가, 테스트, Windows 빌드, 패키징, GitHub 정식 릴리스 배포, ZIP 및 SHA-256 자산의 실제 업로드 확인까지 수행한다. 실패하면 로그를 확인하고 수정하여 재검증한다. 성공이 확인되지 않은 경우 완료라고 주장하지 않는다.
 - 배포 확인 후 README, CHANGELOG, docs/PROJECT.md에 버전, 테스트 결과, CI/릴리스 링크, 미검증 사항을 기록한다. 사용자가 배포를 별도로 다시 요청하지 않아도 이 절차를 기본 수행한다.
+
+- v0.9.6: BIOS/BIOS_ZIP은 검증된 MD5 메타데이터만, bios_supported로 탭/경고 제어. ZIP 멤버 검증, 기존 자료 보존. ctr_verify_rebuilt_cia는 makerom CFA Program ID/서명 변경만 허용하며 나머지 실제 데이터 및 TMD 해시 필수.

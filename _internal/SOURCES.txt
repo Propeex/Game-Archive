@@ -489,3 +489,6 @@ PyCTR 0.7.1: https://github.com/ihaveamac/pyctr/tree/v0.7.1 (MIT)
 GodMode9: https://github.com/d0k3/GodMode9 (3DS device utility, not bundled)
 
 Public seeddb snapshot (user-provided, matching upstream Git blob 223e0e9f7b9bac59b25a254d097bc4feb0269231): https://github.com/ihaveamac/3DS-rom-tools/blob/master/seeddb/seeddb.bin ; upstream license unspecified.
+
+BIOS reference metadata: https://docs.libretro.com/library/bios/ ; https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems ; https://github.com/stenzek/duckstation/blob/master/src/core/bios.cpp
+CIA CFA normalization: https://github.com/3DSGuy/Project_CTR/blob/makerom-v0.19.0/makerom/src/cia.c ; makerom/src/ncch.c

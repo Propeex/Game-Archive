@@ -1,4 +1,4 @@
-Game Archive v0.9.5 | Windows 10/11 x64 development preview
+Game Archive v0.9.6 | Windows 10/11 x64 development preview
 GitHub: https://github.com/Propeex/Game-Archive
 Releases: https://github.com/Propeex/Game-Archive/releases
 
@@ -145,3 +145,6 @@ Xdelta: https://github.com/jmacd/xdelta/releases/tag/v3.2.2 (Apache-2.0 및 업�
 - 작업 폴더와 확인/취소 버튼 유지. 상태 표시줄에서 작업 창/폴더 다시 열기 가능. 다른 게임을 보더라도 작업 대상 ID 고정. 재조립 후 해당 게임 한글판 탭으로 이동.
 - 분해/재조립 및 다른 파일 처리 작업 중 동시 실행 방지. 재조립 실패 시 작업 폴더 유지. 취소 전 임시 변경 삭제 확인. 수동 편집 중 DB 가져오기/항목 삭제/종료/자동 업데이트 보류.
 - v0.9.4 내장 seeddb 및 Boot9 사용자 등록 방식 유지.
+
+- BIOS 목록 보강: 50개 기종, 129개 고유 MD5 항목(기종별 중복 포함) 및 4개 ZIP 내부 ROM 검증 세트. Libretro 공식 문서, Batocera 검사 목록 및 DuckStation 참조. 지역/버전별 보관 목록으로 실제 구동 필수 조건과 다름. 3DS/NSW/NSW2/PS3/WIIU 및 검증 항목 없는 기종의 BIOS 탭/안내 숨김. 기존 파일은 삭제하지 않음. DS/DSi 개인별 펌웨어/NAND 등 변동 덤프의 범용 검증 미지원.
+- CIA 재조립: makerom이 추가 CFA의 Program ID와 서명을 변경할 때 해당 제한된 헤더 변경만 허용. 본편 및 실제 데이터, 나머지 헤더, TMD SHA-256/버전/길이 검사 유지. 오류에 콘텐츠 인덱스 및 실패 단계 표시. 실제 사용자 CIA는 미검증.

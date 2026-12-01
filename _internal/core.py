@@ -1,5 +1,5 @@
 from legacy import *
-from platforms import PLATFORMS, BIOS, OPTIONAL, ALL_REQUIRED
+from platforms import PLATFORMS, BIOS, OPTIONAL, ALL_REQUIRED, BIOS_ZIP, bios_supported
 import hashlib, datetime, tempfile, subprocess, json, time, shlex
 from contextlib import closing, contextmanager
 import zlib, base64, io, zipfile, urllib.request
@@ -480,11 +480,15 @@ class Store(Archive):
     def bios_files(self,code):return regular_files(self.bios_root(code))
     def bios_match(self,code,p):
         h=digest(p,'md5')
-        return next((name for name,md in BIOS.get(code,[]) if md and h==md),None)
+        name=next((name for name,md in BIOS.get(code,[]) if md and h==md),None)
+        if name:return name
+        if BIOS_ZIP.get(code) and zipfile.is_zipfile(p):
+            return next((n for n,entries in BIOS_ZIP[code].items() if bios_zip_match(p,entries)),None)
+        return None
     def bios_requirements(self,code):
         entries=BIOS.get(code,[])
         matches={self.bios_match(code,p) for p in self.bios_files(code)}
-        missing=[n for n,h in entries if h and n not in matches]
+        missing=[n for n,h in entries if h and n not in matches]+[n for n in BIOS_ZIP.get(code,{}) if n not in matches]
         unknown=[n for n,h in entries if not h]
         return missing,unknown
     def bios_present(self,code):
@@ -544,11 +548,12 @@ class Store(Archive):
                 with self.db:self.db.execute('DELETE FROM nodes WHERE id=?',(id,))
             raise
     def import_bios(self,code,paths):
+        if not bios_supported(code):raise ValueError('검증 가능한 BIOS 목록이 없는 기종입니다.')
         plan,w=import_plan(paths);root=self.bios_root(code);root.mkdir(parents=True,exist_ok=True)
         pending={};existing={p.name.casefold():p for p in self.bios_files(code)};existing_hashes={digest(p) for p in self.bios_files(code)}
         for src in plan.values():
             name=self.bios_match(code,src)
-            if not name:raise ValueError(src.name+' : 알려진 BIOS MD5와 일치하지 않습니다. 해시 미등록 BIOS는 구동 관련 파일로 보관하세요.')
+            if not name:raise ValueError(src.name+' : 알려진 BIOS 해시 또는 ZIP 내부 ROM 기준과 일치하지 않습니다. 다른 덤프/버전은 구동 관련 파일로 보관하세요.')
             h=digest(src);dst=root/name
             if name.casefold() in existing:
                 if digest(existing[name.casefold()])==h:continue
@@ -559,6 +564,25 @@ class Store(Archive):
         for name,(src,h) in pending.items():
             dst=root/name;shutil.copy2(src,dst)
             with self.db:self.db.execute('INSERT OR REPLACE INTO firmware VALUES(?,?,?)',(code,name,h))
+
+def bios_zip_match(path,expected):
+    try:
+        with zipfile.ZipFile(path) as z:
+            members={}
+            for f in z.infolist():
+                if f.is_dir():continue
+                key=f.filename.casefold()
+                if key in expected:
+                    if key in members or f.flag_bits&1 or f.file_size>32*1024*1024:return False
+                    members[key]=f
+            if set(members)!=set(expected):return False
+            for key,f in members.items():
+                h=hashlib.md5()
+                with z.open(f) as src:
+                    for chunk in iter(lambda:src.read(1024*1024),b''):h.update(chunk)
+                if h.hexdigest()!=expected[key]:return False
+            return True
+    except (OSError,RuntimeError,ValueError,zipfile.BadZipFile,NotImplementedError):return False
 
 # CI appends the official upstream ZIP as a base64 constant, preserving the v0.4 update allowlist.
 XDELTA_PAYLOAD=''
@@ -924,11 +948,7 @@ def ctr_rebuild(source,patches,patch_root,out,expected='',output_kind=None,updat
             args2=['-f','cia','-target','t','-ignoresign','-o',result.name,'-major',str(version>>10),'-minor',str((version>>4)&63),'-micro',str(version&15)]
             for i in chosen:args2+=['-content',f'{parts[i].name}:{i}:0x{ids.get(i,i):08x}']
             ctr_run(engines['makerom'],args2,w,[result])
-            actual,_=ctr_cia_parts(result)
-            if set(actual)!=set(chosen):raise ValueError('CIA 콘텐츠 누락')
-            for i,(off,n,cid) in actual.items():
-                verify=w/f'verify_cia{i}.bin';ctr_copy_range(result,verify,off,n)
-                if digest(verify)!=digest(parts[i]):raise ValueError('CIA 콘텐츠 검증 실패')
+            ctr_verify_rebuilt_cia(result,{i:parts[i] for i in chosen},version)
         hashes=file_hashes(result);check_hashes(hashes,expected)
         # Only publish a fully validated result; caller imports it into the archive.
         try:
@@ -936,6 +956,25 @@ def ctr_rebuild(source,patches,patch_root,out,expected='',output_kind=None,updat
         except Exception:
             out.unlink(missing_ok=True);raise
         return hashes
+
+def ctr_verify_rebuilt_cia(result,parts,version):
+    actual,v=ctr_cia_parts(result)
+    title,_,records=ctr_cia_parts(result,metadata_only=True)
+    if set(actual)!=set(parts) or v!=version:raise ValueError('CIA 콘텐츠 목록 또는 버전 검증 실패')
+    for i,(off,n,cid) in actual.items():
+        src=parts[i];expected,size=ctr_ncch_header(src);observed,actual_size=ctr_ncch_header(result,off,n)
+        if n!=size or actual_size!=size:raise ValueError(f'CIA 콘텐츠 {i} 길이 검증 실패')
+        actual_hash=ctr_range_hash(result,off,n)
+        if actual_hash!=records[i][3]:raise ValueError(f'CIA 콘텐츠 {i} TMD SHA-256 검증 실패')
+        if actual_hash.hex()==digest_prefix(src,size):continue
+        # makerom ImportNcchContent rewrites only Program ID and RSA signature of
+        # additional plaintext CFA when its Program ID differs from NCCH0.
+        if i==0 or expected[0x18d]&3!=1 or observed[0x18d]&3!=1 or expected[0x118:0x120]==observed[0x118:0x120] or ctr_u(observed,0x118,8)!=title:
+            raise ValueError(f'CIA 콘텐츠 {i} 검증 실패 (예상하지 않은 변경)')
+        if expected[0x100:0x118]!=observed[0x100:0x118] or expected[0x120:0x200]!=observed[0x120:0x200]:
+            raise ValueError(f'CIA 콘텐츠 {i} 헤더 검증 실패')
+        if ctr_range_hash(src,0x200,size-0x200)!=ctr_range_hash(result,off+0x200,size-0x200):
+            raise ValueError(f'CIA 콘텐츠 {i} 실제 데이터 검증 실패')
 
 def digest_prefix(path,length):
     h=hashlib.sha256()
@@ -1554,10 +1593,7 @@ def ctr_manual_rebuild(session,out,expected='',progress=None):
         for i,p in sorted(parts.items()):cmd+=['-content',f'{p}:{i}:0x{session["ids"][i]:08x}']
         report_progress(progress,'CIA 재조립 중')
         ctr_run(engines['makerom'],cmd,w,[result])
-        actual,v=ctr_cia_parts(result)
-        if set(actual)!=set(parts) or v!=version:raise ValueError('CIA 콘텐츠 또는 버전 불일치')
-        for i,(off,n,cid) in actual.items():
-            if n!=parts[i].stat().st_size or ctr_range_hash(result,off,n).hex()!=digest(parts[i]):raise ValueError('CIA 콘텐츠 검증 실패')
+        ctr_verify_rebuilt_cia(result,parts,version)
         hashes=file_hashes(result);check_hashes(hashes,expected_hashes(expected))
         try:
             with result.open('rb') as src,out.open('xb') as dst:shutil.copyfileobj(src,dst,4*1024*1024)

@@ -220,6 +220,18 @@ class Tests(unittest.TestCase):
         struct.pack_into('<I',h,16,len(tmd));struct.pack_into('<Q',h,24,len(data));h[0x20]=128
         update_cia=w/'update.cia';update_cia.write_bytes(h+b'\0'*(ctr_align(len(h))-len(h))+tmd+b'\0'*(ctr_align(len(tmd))-len(tmd))+data)
         self.assertEqual(ctr_update_info(update_cia),(utitle,16))
+        # Native makerom rewrites a supplementary CFA Program ID and signature.
+        with ctr_tools() as engines:
+            ch=bytearray((w/'uheader.bin').read_bytes());ch[0x18d]=1;ch[0x180:0x184]=bytes(4)
+            (w/'cfaheader.bin').write_bytes(ch);extra=w/'extra.cfa'
+            ctr_run(engines['3dstool'],['-cvtf','cfa',extra.name,'--header','cfaheader.bin','--romfs','urom.bin','--not-encrypt'],w,[extra])
+            result=w/'multi_verified.cia'
+            ctr_run(engines['makerom'],['-f','cia','-target','t','-ignoresign','-o',result.name,'-content',source.name+':0:0x0','-content',extra.name+':1:0x1'],w,[result])
+            _,ver=ctr_cia_parts(result);ctr_verify_rebuilt_cia(result,{0:source,1:extra},ver)
+            actual,_=ctr_cia_parts(result);off,n,_=actual[1]
+            self.assertEqual(ctr_u(ctr_read(result,off,512),0x118,8),title)
+            with result.open('r+b') as f:f.seek(off+n-1);f.write(bytes([ctr_read(result,off+n-1,1)[0]^1]))
+            with self.assertRaisesRegex(ValueError,'TMD SHA-256'):ctr_verify_rebuilt_cia(result,{0:source,1:extra},ver)
         updated=w/'updated.3ds';ctr_rebuild(cci,[],w,updated,output_kind='3ds',update=update_cia)
         self.assertEqual(digest(cci),old)
         with ctr_tools() as engines:
@@ -496,4 +508,22 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'검증값 불일치'):ctr_seed_for_header(h,keys)
         with patch('core.CTR_PUBLIC_SEEDDB_SHA256','0'*64):
             with self.assertRaisesRegex(ValueError,'무결성'):ctr_builtin_seeddb()
+    def test_bios_catalog_and_zip(self):
+        from platforms import BIOS_ZIP,bios_supported
+        for code in ('3DS','NSW','NSW2','PS3','WIIU','PC','NES'):
+            self.assertFalse(bios_supported(code))
+        for code in ('PS2','GC','64DD','MSX','INTV','CDI','FM7','TI99','BBC','PC88','FMT','A5200'):
+            self.assertTrue(bios_supported(code))
+        for code,entries in BIOS.items():
+            self.assertTrue(all(re.fullmatch('[0-9a-f]{32}',h) for _,h in entries),code)
+            self.assertEqual(len(entries),len({n.casefold() for n,_ in entries}),code)
+        from unittest.mock import patch
+        z=self.base/'my_cdi.zip';content=b'synthetic ROM'
+        with zipfile.ZipFile(z,'w',compression=zipfile.ZIP_DEFLATED) as f:f.writestr('ROM.bin',content)
+        with patch.dict(BIOS_ZIP,{'CDI':{'cdimono1.zip':{'rom.bin':hashlib.md5(content).hexdigest()}}}):
+            self.s.import_bios('CDI',[z]);self.assertTrue(self.s.bios_present('CDI'))
+            self.assertEqual(self.s.bios_files('CDI')[0].name,'cdimono1.zip')
+            with zipfile.ZipFile(z,'w') as f:f.writestr('ROM.bin',b'bad')
+            self.assertIsNone(self.s.bios_match('CDI',z))
+        with self.assertRaises(ValueError):self.s.import_bios('3DS',[z])
 if __name__=='__main__':unittest.main(verbosity=2)

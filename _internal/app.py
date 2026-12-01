@@ -5,7 +5,7 @@ from PySide6.QtGui import QDrag,QColor,QIcon,QIntValidator,QDesktopServices
 from PySide6.QtWidgets import *
 from core import *
 import updater
-from platforms import PLATFORMS,BIOS,OPTIONAL,label,search,SOURCES
+from platforms import PLATFORMS,BIOS,BIOS_ZIP,OPTIONAL,label,search,SOURCES,bios_supported
 ROOT=Path(sys.executable).parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent.parent
 USER=int(Qt.ItemDataRole.UserRole)
 COPY=Qt.DropAction.CopyAction
@@ -237,7 +237,7 @@ class Main(QMainWindow):
         try:
             id=self.store.create(kind,v['name'],parent,v.get('year'),v.get('platform',''));self.store.update(id,**v);self.refresh(id)
             code=v.get('platform')
-            if code in BIOS:
+            if bios_supported(code):
                 missing,unknown=self.store.bios_requirements(code)
                 if missing or unknown:QMessageBox.information(self,'BIOS 등록',f'{label(code)} BIOS 수집 목록 미완료.\n'+('\n필요 파일: '+', '.join(missing) if missing else '')+('\n검증 기준 미등록: '+', '.join(unknown) if unknown else '')+'\nBIOS 탭에 파일을 드래그하세요. 에뮬레이터별 필수 여부는 다를 수 있습니다.')
         except Exception as e:self.error(e)
@@ -287,7 +287,7 @@ class Main(QMainWindow):
             b=button(('★' if chosen else '☆')+' 추천 버전'+(f' ({len(chosen)})' if chosen else ''),lambda:self.recommend(id))
             b.setToolTip('이 원작 및 관련작품 중 복수 선택');line.addWidget(b);line.addStretch();self.body.addLayout(line)
         if code=='PC':self.body.addWidget(QLabel('PC 게임은 정보 등록만 지원합니다.'));self.body.addWidget(self.related_panel(r));return
-        roles=self.store.roles(id)+(['bios'] if code in BIOS else []);tabs=QTabWidget();panes=QHBoxLayout();panes.addWidget(tabs,2);panes.addWidget(self.related_panel(r),1);self.body.addLayout(panes)
+        roles=self.store.roles(id)+(['bios'] if bios_supported(code) else []);tabs=QTabWidget();panes=QHBoxLayout();panes.addWidget(tabs,2);panes.addWidget(self.related_panel(r),1);self.body.addLayout(panes)
         controls=QWidget();ctl=QHBoxLayout(controls);ctl.setContentsMargins(0,0,0,0);ctl.setSpacing(3)
         add=button('＋',lambda:self.add_tab(id));add.setToolTip('탭 추가');ctl.addWidget(add)
         remove_tab=button('−',lambda:self.remove_tab(id,roles[tabs.currentIndex()]) if 0<=tabs.currentIndex()<len(roles) else None);remove_tab.setToolTip('선택한 추가 탭 제거');ctl.addWidget(remove_tab)
@@ -295,7 +295,8 @@ class Main(QMainWindow):
         for role in roles:
             if role=='bios':
                 fs=self.store.bios_files(code);page=DropArea(lambda paths:self.run(lambda s:s.import_bios(code,paths)),empty=not fs);pl=page.layout_;tabs.addTab(page,'BIOS');missing,unknown=self.store.bios_requirements(code)
-                pl.addWidget(QLabel('BIOS 수집 목록 완료' if not missing and not unknown else '검증된 BIOS 미보유'))
+                pl.addWidget(QLabel('BIOS 수집 목록 완료' if not missing and not unknown else 'BIOS 수집 목록 미완료'))
+                hint=QLabel('문서에서 확인된 지역·기기·버전별 보관 기준입니다. 실제 구동에 모든 파일이 필요한 것은 아닙니다. 펌웨어/ZIP은 다른 정상 덤프도 존재할 수 있습니다.');hint.setWordWrap(True);pl.addWidget(hint)
                 if missing:
                     hint=QLabel('필요 파일:\n'+'\n'.join(missing));hint.setWordWrap(True);pl.addWidget(hint)
                 if unknown:
@@ -697,7 +698,7 @@ class Main(QMainWindow):
             for p in self.store.bundle_files(b):
                 try:rows.append((str(p),p.stat().st_size,p.stat().st_mtime_ns))
                 except OSError:pass
-        for code in BIOS:
+        for code in set(BIOS)|set(BIOS_ZIP):
             for p in self.store.bios_files(code):
                 try:rows.append((str(p),p.stat().st_size,p.stat().st_mtime_ns))
                 except OSError:pass

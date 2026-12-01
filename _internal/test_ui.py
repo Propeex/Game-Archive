@@ -100,4 +100,12 @@ class UITests(unittest.TestCase):
             self.w.finish_manual_cia()
         self.assertFalse(work.exists())
         self.assertIsNone(self.w.manual_session)
+    def test_bios_tab_visibility(self):
+        from PySide6.QtWidgets import QTabWidget
+        series=self.s.create('series','BIOS 테스트')
+        for code,visible in [('3DS',False),('NSW',False),('NES',False),('PS2',True),('GC',True),('CDI',True)]:
+            g=self.s.create('game',code,series,2000,code);self.w.refresh(g)
+            self.app.processEvents()
+            tabs=self.w.findChildren(QTabWidget)
+            self.assertEqual(any(t.tabText(i)=='BIOS' for t in tabs if not t.isHidden() for i in range(t.count())),visible,code)
 if __name__=='__main__':unittest.main()
