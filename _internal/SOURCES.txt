@@ -475,3 +475,5 @@ WIA/RVZ header: https://github.com/dolphin-emu/dolphin/blob/2512/Source/Core/Dis
 Official x64 archive SHA-256: 315a78b30fd9723923634efd426b0ad68d4ec61a4ad579847507f91e2fa12f91
 Checksum reference: https://community.chocolatey.org/packages/dolphin/2512.0.0
 Dolphin is downloaded directly from its official site by the user application; not redistributed in Game Archive ZIP.
+
+BIOS collection policy: https://docs.libretro.com/library/beetle_psx/ (regional BIOS and substitutes); https://docs.libretro.com/library/desmume/ (firmware.bin hashes vary by dump). Collection completeness is not emulator minimum requirements.

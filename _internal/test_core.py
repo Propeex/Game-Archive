@@ -10,11 +10,11 @@ class Tests(unittest.TestCase):
         v=self.s.create('version','리메이크',self.game,2010,'NDS');self.s.update(v,recommended=1);self.s.update(self.game,recommended=1);self.assertFalse(self.s.get(v)['recommended']);sub=self.s.create('subseries','하위',self.series);self.s.move(self.game,sub);self.assertTrue(self.s.path(v).exists());self.assertEqual(self.s.get(self.game)['parent'],sub)
         with self.assertRaises(ValueError):self.s.move(sub,sub)
     def test_import_and_date(self):
-        b=self.s.import_bundle(self.game,'original',[self.src],'일본','Rev 1');row=self.s.bundles(self.game)[0];p=self.s.bundle_files(row)[0];self.assertEqual(p.name,'제로 미션.gba');self.assertEqual(datetime.datetime.fromtimestamp(p.stat().st_mtime).year,2004);self.assertEqual(p.read_bytes(),self.src.read_bytes());self.assertEqual(self.s.status(row,True),2)
+        b=self.s.import_bundle(self.game,'original',[self.src],'일본','Rev 1');row=self.s.bundles(self.game)[0];p=self.s.bundle_files(row)[0];self.assertEqual(p.name,'제로 미션 일본판.gba');self.assertEqual(datetime.datetime.fromtimestamp(p.stat().st_mtime).year,2004);self.assertEqual(p.read_bytes(),self.src.read_bytes());self.assertEqual(self.s.status(row,True),2)
         with self.assertRaises(ValueError):self.s.import_bundle(self.game,'original',[self.src],'일본')
         p.write_bytes(b'changed');self.assertEqual(self.s.status(row,True),1)
     def test_rename(self):
-        self.s.import_bundle(self.game,'original',[self.src],'일본');self.s.update(self.game,name='수정된 이름');p=self.s.bundle_files(self.s.bundles(self.game)[0])[0];self.assertEqual(p.name,'수정된 이름.gba')
+        self.s.import_bundle(self.game,'original',[self.src],'일본');self.s.update(self.game,name='수정된 이름');p=self.s.bundle_files(self.s.bundles(self.game)[0])[0];self.assertEqual(p.name,'수정된 이름 일본판.gba')
     def test_cue(self):
         g=self.s.create('game','디스크',self.series,1997,'PS1');d=self.base/'discs';d.mkdir()
         for i in (1,2):
@@ -111,7 +111,7 @@ class Tests(unittest.TestCase):
     def test_legacy_filename_rename(self):
         self.s.import_bundle(self.game,'original',[self.src],'일본');b=self.s.bundles(self.game)[0];p=self.s.bundle_files(b)[0];old=p.with_name('제로 미션 일본판.gba');p.rename(old)
         with self.s.db:self.s.db.execute('UPDATE bundles SET manifest=? WHERE id=?',(json.dumps({old.name:digest(old)}),b['id']))
-        self.s.update(self.game,name='새 게임');self.assertEqual(self.s.bundle_files(self.s.bundles(self.game)[0])[0].name,'새 게임.gba')
+        self.s.update(self.game,name='새 게임');self.assertEqual(self.s.bundle_files(self.s.bundles(self.game)[0])[0].name,'새 게임 일본판.gba')
     @unittest.skipUnless(__import__('core').XDELTA_PAYLOAD,'release-only embedded Xdelta')
     def test_embedded_xdelta(self):
         target=self.base/'target.gba';target.write_bytes(b'abc XYZ new data'*128);patch=self.base/'real.xdelta';out=self.base/'result.gba'
@@ -198,12 +198,12 @@ class Tests(unittest.TestCase):
         with patch('core.rvz_header',return_value=(11,b'')),patch('core.dolphin_tool',side_effect=lambda data:no_dolphin()),patch('core.rvz_to_iso',side_effect=convert):
             self.s.import_bundle(w,'original',[source],'일본')
             b=self.s.bundles(w,'original')[0];p=self.s.bundle_files(b)[0]
-            self.assertEqual(p.name,'Wii 테스트.iso');self.assertEqual(p.read_bytes(),b'iso fixture')
+            self.assertEqual(p.name,'Wii 테스트 일본판.iso');self.assertEqual(p.read_bytes(),b'iso fixture')
             self.assertEqual(source.read_bytes(),b'compressed fixture')
             self.assertEqual(datetime.datetime.fromtimestamp(p.stat().st_mtime).year,2007)
             with self.assertRaises(ValueError):self.s.import_bundle(w,'original',[source],'일본')
             self.s.import_bundle(w,'korean',[source])
-            self.assertEqual(self.s.bundle_files(self.s.bundles(w,'korean')[0])[0].name,'Wii 테스트 한글판.iso')
+            self.assertEqual(self.s.bundle_files(self.s.bundles(w,'korean')[0])[0].name,'Wii 테스트.iso')
         g=self.s.create('game','GC 테스트',self.series,2004,'GC')
         self.s.import_bundle(g,'original',[source],'일본')
         self.assertEqual(self.s.bundle_files(self.s.bundles(g)[0])[0].suffix,'.rvz')
@@ -232,4 +232,42 @@ class Tests(unittest.TestCase):
             self.assertEqual(rvz_header(rvz)[0],len(raw))
             out=self.base/'restored.iso';rvz_to_iso(tool,rvz,out)
             self.assertEqual(digest(iso),digest(out))
+    def test_all_bios_required(self):
+        from unittest.mock import patch
+        p=self.base/'first.bin';p.write_bytes(b'one');q=self.base/'second.bin';q.write_bytes(b'two')
+        with patch.dict(BIOS,{'PS1':[('first.bin',digest(p,'md5')),('second.bin',digest(q,'md5'))]}):
+            self.s.import_bios('PS1',[p]);self.assertFalse(self.s.bios_present('PS1'));self.assertEqual(self.s.bios_requirements('PS1'),(['second.bin'],[]))
+            self.s.import_bios('PS1',[q]);self.assertTrue(self.s.bios_present('PS1'))
+            self.s.trash_bios('PS1',self.s.bios_root('PS1')/'first.bin');self.assertEqual(self.s.bios_requirements('PS1'),(['first.bin'],[]))
+        with patch.dict(BIOS,{'PS1':[('second.bin',digest(q,'md5')),('unknown.bin','')]}):
+            self.assertFalse(self.s.bios_present('PS1'));self.assertEqual(self.s.bios_requirements('PS1'),([],['unknown.bin']))
+    def test_archive_only_patch(self):
+        self.s.import_bundle(self.game,'original',[self.src],'일본')
+        p=self.base/'a.ips';p.write_bytes(b'PATCH'+b'EOF');q=self.base/'b.ips';q.write_bytes(b'PATCH'+b'\x00\x00\x00\x00\x01AEOF')
+        self.s.import_bundle(self.game,'patch',[p]);b=self.s.bundles(self.game,'patch')[0]
+        self.assertTrue(self.s.state(self.game)['patch_ready']);self.s.set_archive_only(b,True)
+        self.assertFalse(self.s.state(self.game)['patch_ready']);self.assertEqual(self.s.collect(self.game),2)
+        self.s.import_bundle(self.game,'patch',[q]);self.assertEqual(len(self.s.active_patches(self.game)),1);self.assertTrue(self.s.state(self.game)['patch_ready'])
+        self.s.trash(b);self.s.untrash(self.s.bundles(deleted=1)[0]);self.assertTrue(self.s.is_archive_only(b))
+        self.s.set_archive_only(b,False);self.assertEqual(len(self.s.active_patches(self.game)),2)
+    def test_rom_name_migration(self):
+        self.s.import_bundle(self.game,'original',[self.src],'일본');self.s.import_bundle(self.game,'korean',[self.src])
+        for role,legacy in [('original','제로 미션.gba'),('korean','제로 미션 한글판.gba')]:
+            b=self.s.bundles(self.game,role)[0];p=self.s.bundle_files(b)[0];q=p.with_name(legacy);p.rename(q)
+            with self.s.db:self.s.db.execute('UPDATE bundles SET manifest=? WHERE id=?',(json.dumps({legacy:digest(q)}),b['id']))
+        self.s.trash(self.s.bundles(self.game,'korean')[0])
+        count,issues=self.s.migrate_rom_names();self.assertEqual((count,issues),(2,[]))
+        self.assertEqual(self.s.bundle_files(self.s.bundles(self.game,'original')[0])[0].name,'제로 미션 일본판.gba')
+        b=self.s.bundles(deleted=1)[0];self.assertEqual(self.s.bundle_files(b)[0].name,'제로 미션.gba');self.assertEqual(self.s.status(b,True),2)
+        self.s.untrash(b);self.assertEqual(self.s.migrate_rom_names(),(0,[]))
+    def test_korean_cue_migration(self):
+        g=self.s.create('game','디스크',self.series,1998,'PS1')
+        p=self.base/'disc.bin';p.write_bytes(b'fixture');q=self.base/'disc.cue';q.write_text('FILE "disc.bin" BINARY\n  TRACK 01 MODE1/2352\n')
+        self.s.import_bundle(g,'korean',[q]);b=self.s.bundles(g,'korean')[0];root=self.s.bundle_root(b)
+        for f in list(self.s.bundle_files(b)):
+            f.rename(f.with_name(f.name.replace('디스크','디스크 한글판',1)))
+        cue=root/'디스크 한글판.cue';cue.write_text('FILE "디스크 한글판.bin" BINARY\n  TRACK 01 MODE1/2352\n',encoding='utf-8')
+        with self.s.db:self.s.db.execute('UPDATE bundles SET manifest=? WHERE id=?',(json.dumps({f.name:digest(f) for f in regular_files(root)}),b['id']))
+        self.assertEqual(self.s.migrate_rom_names(),(1,[]))
+        b=self.s.bundles(g,'korean')[0];self.assertEqual(self.s.status(b,True),2);self.assertIn('디스크.bin',(root/'디스크.cue').read_text(encoding='utf-8'))
 if __name__=='__main__':unittest.main(verbosity=2)

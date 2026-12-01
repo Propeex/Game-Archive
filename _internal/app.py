@@ -128,7 +128,7 @@ class Main(QMainWindow):
         super().__init__();self.store=Store(root,data);self.selected=None;self.job=None;self.tab='original';self.lastsig=None;self.update_temp=None;self.update_check=None;self.setWindowTitle('Game Archive  ·  v'+updater.VERSION);self.resize(1170,790);self.setMinimumSize(780,530)
         w=QWidget();self.setCentralWidget(w);outer=QVBoxLayout(w);outer.setContentsMargins(18,16,18,12);bar=QHBoxLayout();outer.addLayout(bar);title=QLabel('GAME ARCHIVE');title.setObjectName('brand');bar.addWidget(title);bar.addStretch();menu=QMenu(self);menu.addAction('데이터베이스 내보내기',self.export_db);menu.addAction('데이터베이스 가져오기',self.import_db);menu.addAction('파일 무결성 검사',self.verify);settings=QPushButton();settings.setIcon(QIcon(str(Path(__file__).with_name('settings.svg'))));settings.setToolTip('설정');settings.setMenu(menu)
         split=QSplitter();outer.addWidget(split,1);left=QWidget();ll=QVBoxLayout(left);ll.setContentsMargins(0,0,8,0);split.addWidget(left);ll.addWidget(QLabel('라이브러리'));self.search=QLineEdit();self.search.setPlaceholderText('시리즈, 게임, 기종 검색');ll.addWidget(self.search);self.search.textChanged.connect(self.filter);self.tree=Tree(self);ll.addWidget(self.tree,1);self.tree.currentItemChanged.connect(self.selection);self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu);self.tree.customContextMenuRequested.connect(self.context);ll.addWidget(button('시리즈 생성',self.series))
-        right=QWidget();rl=QVBoxLayout(right);rl.setContentsMargins(10,0,0,0);split.addWidget(right);split.setSizes([390,780]);split.setStretchFactor(1,1);a=QHBoxLayout();rl.addLayout(a);self.crumb=QLabel('');self.crumb.setWordWrap(True);a.addWidget(self.crumb,1);self.edit=button('정보 수정',self.edit_node);a.addWidget(self.edit);self.remove=button('항목 삭제',self.delete_node);a.addWidget(self.remove);scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(QFrame.Shape.NoFrame);rl.addWidget(scroll,1);body=QWidget();self.body=QVBoxLayout(body);self.body.setAlignment(Qt.AlignmentFlag.AlignTop);scroll.setWidget(body);trash=button('',self.trash_dialog);trash.setIcon(QIcon(str(Path(__file__).with_name('trash.svg'))));trash.setToolTip('휴지통');bar.addWidget(trash);bar.addWidget(settings);self.edit.hide();self.remove.hide();QTimer.singleShot(30,lambda:self.refresh() if self.lastsig is None else None);self.timer=QTimer(self);self.timer.timeout.connect(self.sync);self.timer.start(3500)
+        right=QWidget();rl=QVBoxLayout(right);rl.setContentsMargins(10,0,0,0);split.addWidget(right);split.setSizes([390,780]);split.setStretchFactor(1,1);a=QHBoxLayout();rl.addLayout(a);self.crumb=QLabel('');self.crumb.setWordWrap(True);a.addWidget(self.crumb,1);self.edit=button('정보 수정',self.edit_node);a.addWidget(self.edit);self.remove=button('항목 삭제',self.delete_node);a.addWidget(self.remove);scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(QFrame.Shape.NoFrame);rl.addWidget(scroll,1);body=QWidget();self.body=QVBoxLayout(body);self.body.setAlignment(Qt.AlignmentFlag.AlignTop);scroll.setWidget(body);trash=button('',self.trash_dialog);trash.setIcon(QIcon(str(Path(__file__).with_name('trash.svg'))));trash.setToolTip('휴지통');bar.addWidget(trash);bar.addWidget(settings);self.edit.hide();self.remove.hide();QTimer.singleShot(30,self.initial_refresh);self.timer=QTimer(self);self.timer.timeout.connect(self.sync);self.timer.start(3500)
         if sys.platform=='win32' and (self.store.root/'Game Archive.exe').exists():QTimer.singleShot(1500,self.check_update)
     def check_update(self):
         self.update_check=UpdateCheck(self);self.update_check.ready.connect(self.update_ready);self.update_check.start()
@@ -145,6 +145,15 @@ class Main(QMainWindow):
     def error(self,e):QMessageBox.warning(self,'작업 실패',str(e))
     def act(self,fn,id=None):
         try:fn();self.refresh(id if id is not None else self.selected)
+        except Exception as e:self.error(e)
+    def initial_refresh(self):
+        if self.lastsig is not None:return
+        try:
+            count,issues=self.store.migrate_rom_names()
+            self.refresh()
+            if issues:
+                QMessageBox.information(self,'파일명 변경',f'{count}개 묶음 변경 완료. 다음 파일은 원본을 보존하기 위해 건너뛰었습니다.\n'+'\n'.join(issues[:20]))
+            elif count:self.statusBar().showMessage(f'{count}개 파일 묶음 이름 변경 완료',7000)
         except Exception as e:self.error(e)
     def refresh(self,id=None):
         self.store.prune_missing()
@@ -228,7 +237,9 @@ class Main(QMainWindow):
         try:
             id=self.store.create(kind,v['name'],parent,v.get('year'),v.get('platform',''));self.store.update(id,**v);self.refresh(id)
             code=v.get('platform')
-            if code in BIOS and not self.store.bios_present(code):QMessageBox.information(self,'BIOS 등록',f'{label(code)} BIOS가 아직 등록되지 않았습니다.\nBIOS 탭에 파일을 드래그하세요.\n에뮬레이터에 따라 필요 여부가 달라질 수 있습니다.')
+            if code in BIOS:
+                missing,unknown=self.store.bios_requirements(code)
+                if missing or unknown:QMessageBox.information(self,'BIOS 등록',f'{label(code)} BIOS 수집 목록 미완료.\n'+('\n필요 파일: '+', '.join(missing) if missing else '')+('\n검증 기준 미등록: '+', '.join(unknown) if unknown else '')+'\nBIOS 탭에 파일을 드래그하세요. 에뮬레이터별 필수 여부는 다를 수 있습니다.')
         except Exception as e:self.error(e)
     def edit_node(self):
         if not self.selected:return
@@ -264,6 +275,7 @@ class Main(QMainWindow):
         if state['original'] or state['fan']:
             info='공식 한글화 있음' if state['official'] else '공식 한글화 없음'
             if state['fan']:info+=' · 유저 한글화 있음'
+            elif state['archive_only']:info+=' · 한글패치 보관용'
             elif state['patch']:info+=' · 한글패치 보유 (한글판 미생성)'
             else:info+=' · 유저 한글판 미보유'
             self.body.addWidget(QLabel(info))
@@ -281,18 +293,24 @@ class Main(QMainWindow):
         tabs.setCornerWidget(controls);
         for role in roles:
             if role=='bios':
-                fs=self.store.bios_files(code);page=DropArea(lambda paths:self.run(lambda s:s.import_bios(code,paths)),empty=not fs);pl=page.layout_;tabs.addTab(page,'BIOS');pl.addWidget(QLabel('등록된 MD5와 일치하는 BIOS 보유' if self.store.bios_present(code) else '검증된 BIOS 미보유'))
+                fs=self.store.bios_files(code);page=DropArea(lambda paths:self.run(lambda s:s.import_bios(code,paths)),empty=not fs);pl=page.layout_;tabs.addTab(page,'BIOS');missing,unknown=self.store.bios_requirements(code)
+                pl.addWidget(QLabel('BIOS 수집 목록 완료' if not missing and not unknown else '검증된 BIOS 미보유'))
+                if missing:
+                    hint=QLabel('필요 파일:\n'+'\n'.join(missing));hint.setWordWrap(True);pl.addWidget(hint)
+                if unknown:
+                    hint=QLabel('검증 기준 미등록 (자동 검증 불가):\n'+'\n'.join(unknown));hint.setWordWrap(True);pl.addWidget(hint)
                 for path in fs:
                     line=QHBoxLayout();name=self.store.bios_match(code,path);line.addWidget(DragText('⠿  '+path.name+('' if name else ' · 검증 불일치'),[path]),1)
                     remove=button('',lambda checked=False,p=path:self.act(lambda:self.store.trash_bios(code,p)));remove.setIcon(QIcon(str(Path(__file__).with_name('trash.svg'))));remove.setToolTip('휴지통으로 이동');line.addWidget(remove);pl.addLayout(line)
-                if not fs:
-                    hint=QLabel('필요 파일: '+', '.join(n for n,h in BIOS[code]));hint.setWordWrap(True);pl.addWidget(hint)
                 pl.addStretch();continue
             bundles=self.store.bundles(id,role);page=DropArea(lambda paths,role=role:self.import_files(id,role,paths),empty=not bundles);pl=page.layout_;pl.setAlignment(Qt.AlignmentFlag.AlignTop);tabs.addTab(page,ROLES[role]);
             for b in bundles:
-                box=QFrame();box.setObjectName('filecard');line=QHBoxLayout(box);files=self.store.bundle_files(b);root=self.store.bundle_root(b);manifest=json.loads(b['manifest']);name=next(iter(manifest),r['name']) if len(manifest)==1 else canonical_name(r['name'],role);name+=f'  ·  {len(files)}개 파일' if len(manifest)>1 else '';meta=' · '.join(x for x in (b['region']+'판' if role=='original' and b['region'] else '',b['memo']) if x);text='⠿  '+name+ ('\n'+meta if meta else '');line.addWidget(DragText(text,[root] if any(p.parent!=root for p in files) else files),1)
+                box=QFrame();box.setObjectName('filecard');line=QHBoxLayout(box);files=self.store.bundle_files(b);root=self.store.bundle_root(b);manifest=json.loads(b['manifest']);name=next(iter(manifest),r['name']) if len(manifest)==1 else canonical_name(r['name'],role,b['region']);name+=f'  ·  {len(files)}개 파일' if len(manifest)>1 else '';meta=' · '.join(x for x in (b['memo'],'보관용' if role=='patch' and self.store.is_archive_only(b) else '') if x);text='⠿  '+name+ ('\n'+meta if meta else '');line.addWidget(DragText(text,[root] if any(p.parent!=root for p in files) else files),1)
                 if role in ('original','aux'):
                     edit=button('✎',lambda checked=False,b=b:self.memo(b));edit.setToolTip('버전/파일 메모 수정');line.addWidget(edit)
+                if role=='patch':
+                    archive=button('▣',lambda checked=False,b=b:self.act(lambda:self.store.set_archive_only(b,not self.store.is_archive_only(b))))
+                    archive.setCheckable(True);archive.setChecked(self.store.is_archive_only(b));archive.setToolTip('보관용 해제 (자동 적용 대상)' if archive.isChecked() else '보관용 설정 (한글판 자동 생성 제외)');archive.setObjectName('archiveOnly');line.addWidget(archive)
                 if files:
                     h=button('#',lambda checked=False,b=b:self.hash_dialog(b));h.setToolTip('MD5 / CRC32 / SHA-256 조회 및 검사');line.addWidget(h)
                 trash=button('',lambda checked=False,b=b:self.act(lambda:self.store.trash(b)));trash.setIcon(QIcon(str(Path(__file__).with_name('trash.svg'))));trash.setToolTip('휴지통으로 이동');line.addWidget(trash);pl.addWidget(box)
@@ -366,7 +384,7 @@ class Main(QMainWindow):
         self.tab=role;self.run(lambda s:s.import_bundle(id,role,paths,region,memo), 'Wii RVZ 확인 및 ISO 변환 중…' if self.store.get(id)['platform']=='WII' and role in ('original','korean') else '파일 처리 중…')
     def patch_3ds(self,id):
         sources=[p for b in self.store.bundles(id,'original') if self.store.status(b)==2 and len(json.loads(b['manifest']))==1 for p in self.store.bundle_files(b) if p.suffix.lower() in CTR_SOURCE_SUFFIXES]
-        bundles=[b for b in self.store.bundles(id,'patch') if self.store.status(b)==2 and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in self.store.bundle_files(b))]
+        bundles=[b for b in self.store.active_patches(id) if self.store.status(b)==2 and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in self.store.bundle_files(b))]
         if not sources or not bundles:return self.error('복호화된 3DS/CCI/CXI/CIA 원본과 RomFS/ExeFS 패치 ZIP 또는 폴더가 필요합니다.')
         d,f=form_dialog(self,'3DS 한글판 생성');d.resize(700,480);a=QComboBox();b=QComboBox();fmt=QComboBox()
         for p in sources:a.addItem(p.name,str(p))
@@ -396,7 +414,7 @@ class Main(QMainWindow):
         try:expected=expected_hashes({key:field.text() for key,field in result_fields.items()})
         except ValueError as e:return self.error(e)
         def task(s):
-            bundle=next((x for x in s.bundles(id,'patch') if x['id']==bid),None)
+            bundle=next((x for x in s.active_patches(id) if x['id']==bid),None)
             if bundle is None or s.status(bundle)!=2:raise ValueError('패치 묶음이 변경되었거나 누락되었습니다.')
             with tempfile.TemporaryDirectory(prefix='GameArchiveOutput-') as t:
                 out=Path(t)/('output.'+kind)
@@ -405,7 +423,7 @@ class Main(QMainWindow):
         self.tab='korean';self.run(task)
     def patch(self,id):
         if self.store.get(id)['platform']=='3DS':
-            files=[p for bundle in self.store.bundles(id,'patch') for p in self.store.bundle_files(bundle)]
+            files=[p for bundle in self.store.active_patches(id) for p in self.store.bundle_files(bundle)]
             binary=any(p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in files)
             overlay=any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in files)
             if overlay and binary:
@@ -413,7 +431,7 @@ class Main(QMainWindow):
                 if not mode:return
                 if mode.startswith('내부'):return self.patch_3ds(id)
             elif overlay:return self.patch_3ds(id)
-        sources=[p for b in self.store.bundles(id,'original') if len(json.loads(b['manifest']))==1 for p in self.store.bundle_files(b) if p.suffix.lower() not in ('.cue','.m3u','.m3u8','.gdi','.ccd','.sub','.zip','.7z','.rar')];patches=[p for b in self.store.bundles(id,'patch') for p in self.store.bundle_files(b) if p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff')]
+        sources=[p for b in self.store.bundles(id,'original') if len(json.loads(b['manifest']))==1 for p in self.store.bundle_files(b) if p.suffix.lower() not in ('.cue','.m3u','.m3u8','.gdi','.ccd','.sub','.zip','.7z','.rar')];patches=[p for b in self.store.active_patches(id) for p in self.store.bundle_files(b) if p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff')]
         if not sources or not patches:return self.error('단일 파일 원본 및 IPS/Xdelta 패치가 필요합니다. 다중 파일 게임 패치는 지원하지 않습니다.')
         d,f=form_dialog(self,'한글판 생성');a=QComboBox();b=QComboBox()
         for p in sources:a.addItem(p.name,str(p))
@@ -481,7 +499,7 @@ class Main(QMainWindow):
         if p:self.act(lambda:self.store.backup(p))
     def import_db(self):
         p,_=QFileDialog.getOpenFileName(self,'DB 가져오기','','SQLite (*.sqlite3)')
-        if p and QMessageBox.question(self,'가져오기','현재 등록 정보를 교체합니다. 기존 데이터는 백업합니다. 실제 게임 파일은 이동하지 않습니다.')==QMessageBox.StandardButton.Yes:self.act(lambda:self.store.restore_db(p),'')
+        if p and QMessageBox.question(self,'가져오기','현재 등록 정보를 교체합니다. 기존 데이터는 백업합니다. 실제 게임 파일은 이동하지 않습니다.')==QMessageBox.StandardButton.Yes:self.act(lambda:(self.store.restore_db(p),self.store.migrate_rom_names()),'')
     def closeEvent(self,e):
         if self.job:e.ignore();return
         if self.update_check and self.update_check.isRunning():
@@ -489,7 +507,7 @@ class Main(QMainWindow):
         try:self.store.backup();self.store.db.close();e.accept()
         except Exception as ex:self.error(ex);e.ignore()
 
-STYLE='''QWidget {background:#212121;color:#ececec;font-family:"Malgun Gothic","Segoe UI",sans-serif;font-size:13px;} QLabel#brand{font-size:21px;font-weight:700;color:#ededed;letter-spacing:1px;} QLabel#heading{font-size:29px;font-weight:700;padding:9px 0;} QLineEdit,QComboBox,QTreeWidget,QListWidget{background:#292929;border:1px solid #414141;border-radius:6px;padding:6px;selection-background-color:#505050;} QTreeWidget{background:#292929;padding:0;outline:0;} QTreeWidget::item{height:29px;border:0;background:#292929;} QTreeWidget::item:selected{background:#383838;color:#ffffff;border:0;outline:0;} QTreeWidget::item:focus{outline:0;} QTreeWidget::item:hover:!selected{background:#292929;} QTreeWidget::branch{background:#292929;border:0;border-image:none;image:none;} QTreeWidget::branch:selected{background:#292929;} QTreeWidget::branch:has-children:closed{image:url(@ASSET@/chevron-right.svg);} QTreeWidget::branch:has-children:open{image:url(@ASSET@/chevron-down.svg);} QPushButton{background:#303030;border:1px solid #454545;border-radius:7px;padding:8px 12px;} QPushButton:hover{background:#414141;} QPushButton:disabled{color:#777;background:#262626;} QPushButton::menu-indicator{image:none;width:0;} QComboBox::drop-down{border:0;width:18px;} QComboBox::down-arrow{image:url(@ASSET@/chevron-down.svg);width:12px;height:12px;} QGroupBox{border:1px solid #444;border-radius:8px;margin-top:15px;padding:12px;} QTabWidget::pane{border:1px solid #414141;border-radius:7px;padding:8px;} QTabBar::tab{background:#292929;padding:10px 15px;border-radius:5px;} QTabBar::tab:selected{background:#464646;color:#fff;} QFrame#drop{border:1px dashed #575757;border-radius:9px;} QFrame#filled{border:0;} QFrame#filecard{border:1px solid #454545;border-radius:8px;background:#292929;} QFrame#filecard QLabel{background:transparent;} QSplitter::handle{background:#383838;width:2px;} QMenu,QAbstractItemView{background:#292929;border:1px solid #444;outline:0;} QMenu::item:selected,QAbstractItemView::item:selected{background:#484848;} QScrollBar:vertical{background:#222;width:10px;} QScrollBar:horizontal{background:#222;height:10px;} QScrollBar::handle{background:#555;border-radius:4px;min-height:25px;min-width:25px;} QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;}'''.replace('@ASSET@',Path(__file__).parent.as_posix())
+STYLE='''QWidget {background:#212121;color:#ececec;font-family:"Malgun Gothic","Segoe UI",sans-serif;font-size:13px;} QLabel#brand{font-size:21px;font-weight:700;color:#ededed;letter-spacing:1px;} QLabel#heading{font-size:29px;font-weight:700;padding:9px 0;} QLineEdit,QComboBox,QTreeWidget,QListWidget{background:#292929;border:1px solid #414141;border-radius:6px;padding:6px;selection-background-color:#505050;} QTreeWidget{background:#292929;padding:0;outline:0;} QTreeWidget::item{height:29px;border:0;background:#292929;} QTreeWidget::item:selected{background:#383838;color:#ffffff;border:0;outline:0;} QTreeWidget::item:focus{outline:0;} QTreeWidget::item:hover:!selected{background:#292929;} QTreeWidget::branch{background:#292929;border:0;border-image:none;image:none;} QTreeWidget::branch:selected{background:#292929;} QTreeWidget::branch:has-children:closed{image:url(@ASSET@/chevron-right.svg);} QTreeWidget::branch:has-children:open{image:url(@ASSET@/chevron-down.svg);} QPushButton{background:#303030;border:1px solid #454545;border-radius:7px;padding:8px 12px;} QPushButton:hover{background:#414141;} QPushButton#archiveOnly:checked{background:#505050;border:1px solid #9c9c9c;} QPushButton:disabled{color:#777;background:#262626;} QPushButton::menu-indicator{image:none;width:0;} QComboBox::drop-down{border:0;width:18px;} QComboBox::down-arrow{image:url(@ASSET@/chevron-down.svg);width:12px;height:12px;} QGroupBox{border:1px solid #444;border-radius:8px;margin-top:15px;padding:12px;} QTabWidget::pane{border:1px solid #414141;border-radius:7px;padding:8px;} QTabBar::tab{background:#292929;padding:10px 15px;border-radius:5px;} QTabBar::tab:selected{background:#464646;color:#fff;} QFrame#drop{border:1px dashed #575757;border-radius:9px;} QFrame#filled{border:0;} QFrame#filecard{border:1px solid #454545;border-radius:8px;background:#292929;} QFrame#filecard QLabel{background:transparent;} QSplitter::handle{background:#383838;width:2px;} QMenu,QAbstractItemView{background:#292929;border:1px solid #444;outline:0;} QMenu::item:selected,QAbstractItemView::item:selected{background:#484848;} QScrollBar:vertical{background:#222;width:10px;} QScrollBar:horizontal{background:#222;height:10px;} QScrollBar::handle{background:#555;border-radius:4px;min-height:25px;min-width:25px;} QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;}'''.replace('@ASSET@',Path(__file__).parent.as_posix())
 
 def main():
     if sys.platform=='win32':

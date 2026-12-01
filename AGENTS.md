@@ -29,3 +29,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.6.0: 3DS 내부 파일 패치는 core.py의 ctr_* 함수 및 app.py의 patch_3ds()로 처리한다. tools/embed_3ds.py가 공식 도구 3dstool v1.2.6/makerom v0.19.0을 내장하며 기존 업데이트 ZIP 경로 규칙을 유지한다. 복호화된 본편만, 원본 보존, 패치 ZIP 경로 검증, Title ID 확인, 재추출 검증. 실제 게임/키를 CI나 저장소에 포함하지 않는다.
 
 - v0.6.1: Wii 원본/한글판 탭 RVZ 자동 ISO 변환은 core.py import_bundle 및 rvz_* / dolphin_* 함수에서 처리. 최초 사용 시 공식 Dolphin 2512 배포본 고정 SHA-256 검증 및 로컬 캐시, Windows tar.exe로 임시 추출, DolphinTool 무스크럽 변환. 기존 파일, 다른 기종, 패치/구동 탭은 변경하지 않는다. 실패 시 신규 묶음 롤백. CI에서 합성 디스크로 실제 왕복 변환을 검증한다.
+
+- v0.6.2: BIOS 카탈로그의 모든 항목을 수집 기준으로 표시하고 미검증 후보를 별도 표시한다. archive_only 테이블은 패치 묶음 단위 보관 전용 상태를 관리한다. 원본은 비한국 지역 접미사, 한국판과 한글판은 게임명만. 하단 지역 중복 표시 금지. migrate_rom_names()가 안전한 기존 관리 파일명과 참조를 자동 변경하며 고정명/불완전 묶음은 보존한다.

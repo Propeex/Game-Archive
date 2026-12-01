@@ -36,8 +36,9 @@ def check_hashes(actual,expected):
     mismatches=[f'{key.upper()}: {actual[key]}' for key,value in expected.items() if actual[key]!=value]
     if mismatches:raise ValueError('해시 불일치: '+', '.join(mismatches))
 
-def canonical_name(name,role):
-    return slug(name if role=='original' else name+' '+ROLES[role])
+def canonical_name(name,role,region=''):
+    if role=='original':return slug(name+' '+region+'판' if region and region!='한국' else name)
+    return slug(name if role=='korean' else name+' '+ROLES[role])
 
 def stamp(p,year,month=1,day=1):
     t=datetime.datetime(year,month or 1,day or 1).timestamp(); os.utime(p,(p.stat().st_atime,t))
@@ -88,6 +89,7 @@ class Store(Archive):
             self.db.execute("INSERT OR IGNORE INTO related SELECT parent,id FROM nodes WHERE kind='version' AND parent IS NOT NULL")
             self.db.execute("INSERT OR IGNORE INTO recommendations SELECT CASE WHEN kind='version' THEN parent ELSE id END,id FROM nodes WHERE recommended=1 AND kind IN ('game','version')")
             self.db.execute('UPDATE nodes SET recommended=0 WHERE recommended<>0')
+            self.db.execute('CREATE TABLE IF NOT EXISTS archive_only(bundle TEXT PRIMARY KEY REFERENCES bundles(id) ON DELETE CASCADE)')
     def children(self,parent=None):
         return self.db.execute("SELECT * FROM nodes WHERE parent IS ? ORDER BY CASE WHEN kind IN ('series','subseries') THEN 0 ELSE 1 END,COALESCE(year,0),month,day,name COLLATE NOCASE",(parent,)).fetchall()
     def bases(self,id):
@@ -188,26 +190,41 @@ class Store(Archive):
         if self.get(b['node'])['platform']=='3DS' and b['role']=='patch' and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.rar','.7z') for p in self.bundle_files(b)):return
         root=self.bundle_root(b); files=self.bundle_files(b); manifest=json.loads(b['manifest'])
         if len(regular_files(root))!=len(files) or not files or b['role']=='aux' or any(p.parent!=root for p in files) or self.status(b)!=2:return
-        if PLATFORMS.get(self.get(b['node'])['platform'],{}).get('keep') or any(p.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi','.zip','.7z','.rar') for p in files):return
-        oldbase=canonical_name(old,b['role'])
-        if b['role']=='original':
-            legacy=slug(old+' '+b['region']+'판')
-            if all(p.name.startswith(legacy) for p in files):oldbase=legacy
-        newbase=canonical_name(new,b['role'])
+        if PLATFORMS.get(self.get(b['node'])['platform'],{}).get('keep') or any(p.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi') for p in files):return
+        if len(files)>1 and any(p.suffix.lower() in ('.zip','.7z','.rar') for p in files):return
+        oldbase=canonical_name(old,b['role'],b['region'])
+        candidates=[oldbase]
+        if b['role']=='original':candidates.extend([slug(old+' '+b['region']+'판'),slug(old)])
+        if b['role']=='korean':candidates.insert(0,slug(old+' 한글판'))
+        for candidate in dict.fromkeys(candidates):
+            if all(p.name.startswith(candidate) and re.fullmatch(r'(?: \(\d+\))?\.[^/\\]+',p.name[len(candidate):]) for p in files):
+                oldbase=candidate;break
+        else:return False
+        newbase=canonical_name(new,b['role'],b['region'])
         mapping={p.name:newbase+p.name[len(oldbase):] for p in files if p.name.startswith(oldbase)}
         if not mapping or len(mapping)!=len(files) or oldbase==newbase:return
-        if any((root/n).exists() and n not in mapping for n in mapping.values()):return
+        if len({n.casefold() for n in mapping.values()})!=len(mapping) or any((root/n).exists() and n not in mapping for n in mapping.values()):raise ValueError('이름 변경 대상 파일 충돌')
         # Stage a replacement directory and preserve the previous directory until DB commit.
         stage=root.with_name(root.name+'.renaming'); prev=root.with_name(root.name+'.previous')
         if stage.exists() or prev.exists():raise ValueError('이전 이름 변경 작업 폴더가 남아 있습니다.')
         stage.mkdir(); swapped=False
         try:
+            updated={}
             for p in files:
-                q=stage/mapping[p.name];shutil.copy2(p,q)
+                q=stage/mapping[p.name]
+                if p.suffix.lower() in ('.cue','.m3u','.m3u8'):shutil.copy2(p,q)
+                else:
+                    try:os.link(p,q)
+                    except OSError:shutil.copy2(p,q)
+                updated[q.name]=manifest[p.name]
                 if p.suffix.lower() in ('.cue','.m3u','.m3u8'):
                     names={k.casefold():v for k,v in mapping.items()};pat='|'.join(re.escape(n) for n in sorted(names,key=len,reverse=True));q.write_text(re.sub(pat,lambda m:names[m.group(0).casefold()],read_descriptor(p),flags=re.I),encoding='utf-8')
-                stamp(q,*[self.get(b['node'])[k] for k in ('year','month','day')])
-            updated={p.name:digest(p) for p in regular_files(stage)}
+                    if digest(p)!=manifest[p.name]:raise ValueError('등록 후 참조 파일이 변경되었습니다.')
+                    shutil.copystat(p,q);updated[q.name]=digest(q)
+            for p in regular_files(stage):
+                for ref in references(p):
+                    target=relative_ref(p,ref,stage)
+                    if not target or not target.is_file():raise ValueError('이름 변경 후 참조 파일 누락: '+ref)
             root.rename(prev)
             try:stage.rename(root);swapped=True
             except Exception:prev.rename(root);raise
@@ -216,7 +233,23 @@ class Store(Archive):
             if swapped:shutil.rmtree(root);prev.rename(root)
             if stage.exists():shutil.rmtree(stage)
             raise
-        shutil.rmtree(prev)
+        shutil.rmtree(prev,ignore_errors=True)
+        return True
+    def migrate_rom_names(self):
+        # Retry only old canonical names, including trash; never rename arbitrary fixed layouts.
+        changed=0;issues=[];backed=False
+        for role in ('original','korean'):
+            for b in [*self.bundles(role=role),*self.bundles(role=role,deleted=1)]:
+                row=self.get(b['node']);old=slug(row['name']+' 한글판') if role=='korean' else slug(row['name'])
+                new=canonical_name(row['name'],role,b['region'])
+                files=self.bundle_files(b)
+                if old==new or not any(p.name.startswith(old) and re.fullmatch(r'(?: \(\d+\))?\.[^/\\]+',p.name[len(old):]) for p in files):continue
+                try:
+                    if not backed:self.backup();backed=True
+                    if self.rename_bundle(b,row['name'],row['name']):changed+=1
+                    else:issues.append(row['name']+' / '+ROLES[role]+': 안전하게 변경할 수 없는 파일 묶음')
+                except Exception as e:issues.append(row['name']+' / '+ROLES[role]+': '+str(e))
+        return changed,issues
     def move(self,id,parent):
         r=self.get(id); pk=self.get(parent)['kind'] if parent else None
         allowed={None:['series','subseries'],'series':['series','subseries','game'],'subseries':['series','subseries','game'],'game':['version'],'version':[]}
@@ -277,17 +310,29 @@ class Store(Archive):
                 if hashcheck and digest(p)!=manifest[p.relative_to(root).as_posix()]:return 1
             except Exception:return 1
         return 2
+    def is_archive_only(self,b):
+        return bool(self.db.execute('SELECT 1 FROM archive_only WHERE bundle=?',(b['id'],)).fetchone())
+    def set_archive_only(self,b,enabled):
+        if b['role']!='patch' or b['deleted']:raise ValueError('한글패치 보관함에서만 변경할 수 있습니다.')
+        with self.db:
+            if enabled:self.db.execute('INSERT OR IGNORE INTO archive_only VALUES(?)',(b['id'],))
+            else:self.db.execute('DELETE FROM archive_only WHERE bundle=?',(b['id'],))
+    def active_patches(self,id):
+        return [b for b in self.bundles(id,'patch') if not self.is_archive_only(b) and self.status(b)==2]
     def state(self,id):
         row=self.get(id); states={r:[self.status(b) for b in self.bundles(id,r)] for r in ROLES}
         result={r:2 in v for r,v in states.items()}; result['playable']=result['original'] or result['korean']
         official,fan=self.localization(id)
         result['official']=official;result['fan']=fan;result['korean']=official or fan
-        result['patch_ready']=result['original'] and result['patch']; return result
+        patches=self.bundles(id,'patch')
+        result['archive_only']=bool(patches) and all(self.is_archive_only(b) for b in patches)
+        result['patch_ready']=result['original'] and bool(self.active_patches(id))
+        return result
     def collect(self,id):
         r=self.get(id); s=self.state(id); existing=bool(any(self.bundle_files(b) for b in self.bundles(id)))
         roles=self.roles(id)
         optional_complete=all((s['fan'] if role=='korean' else s[role]) for role in roles if role in ('korean','patch','aux'))
-        localized_complete='patch' not in roles or s['fan']
+        localized_complete='patch' not in roles or s['fan'] or s['archive_only']
         return 2 if (not r['rom_required'] or s['playable']) and optional_complete and localized_complete else 1 if existing else 0
     def import_bundle(self,id,role,paths,region='',memo=''):
         row=self.get(id); code=row['platform']; pinfo=PLATFORMS.get(code,{}); plan,warnings=import_plan(paths)
@@ -306,7 +351,7 @@ class Store(Archive):
             stored=self.db.execute('SELECT hashes FROM source_hashes WHERE bundle=?',(b['id'],)).fetchone()
             if self.status(b) == 2 and (hashes==sorted(json.loads(b['manifest']).values()) or (stored and hashes==json.loads(stored[0]))):raise ValueError('이미 등록된 동일 파일 묶음입니다.')
         bid=uuid.uuid4().hex; root=self.role_path(id,role)/bid; root.mkdir(parents=True,exist_ok=False)
-        base=canonical_name(row['name'],role)
+        base=canonical_name(row['name'],role,region)
         # Single files rename except fixed-name systems. Complex sets preserve exact names/paths to avoid broken references.
         mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and not (code=='3DS' and role=='patch' and src.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.7z','.rar')) and (role=='patch' or not pinfo.get('keep')) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
         # Flat CUE/M3U/CCD groups can be renamed safely when all internal references are rewritten.
@@ -368,11 +413,15 @@ class Store(Archive):
     def bios_match(self,code,p):
         h=digest(p,'md5')
         return next((name for name,md in BIOS.get(code,[]) if md and h==md),None)
+    def bios_requirements(self,code):
+        entries=BIOS.get(code,[])
+        matches={self.bios_match(code,p) for p in self.bios_files(code)}
+        missing=[n for n,h in entries if h and n not in matches]
+        unknown=[n for n,h in entries if not h]
+        return missing,unknown
     def bios_present(self,code):
-        entries=BIOS.get(code,[]); matches={self.bios_match(code,p) for p in self.bios_files(code)}
-        verified={n for n,h in entries if h}
-        if not entries:return True
-        return bool(verified) and (verified<=matches if code in ALL_REQUIRED else bool(verified & matches))
+        missing,unknown=self.bios_requirements(code)
+        return not missing and not unknown
     def trash_bios(self,code,p):
         p=Path(p);root=self.bios_root(code)
         if not inside(p,root) or not p.is_file():raise ValueError('BIOS 파일이 없습니다.')
