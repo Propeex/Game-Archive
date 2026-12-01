@@ -13,8 +13,8 @@ COPY=Qt.DropAction.CopyAction
 def button(text,fn):
     b=QPushButton(text);b.clicked.connect(fn);return b
 
-def game_color(status,recommended):
-    return '#77bd96' if recommended else '#e47b7b' if status!=2 else '#ececec'
+def game_color(status,recommended,rom_required=True):
+    return '#79adff' if not rom_required else '#77bd96' if recommended else '#e47b7b' if status!=2 else '#ececec'
 
 def clear(l):
     while l.count():
@@ -172,10 +172,10 @@ class Main(QMainWindow):
             nid=r['id'];game=r['kind'] in GAME_KINDS;status=collected(nid) if game else 0; text=r['name']+(f"  ·  {r['year']}  {r['platform']}" if game else '');x=QTreeWidgetItem(parent,[text]);x.setData(0,USER,nid);x.setData(0,USER+2,False);x.setData(0,USER+1,(r['name']+' '+search(r['platform'])).casefold());x.setToolTip(0,text);children=[add(c,x) for c in self.store.children(nid) if r['kind']!='game' or c['kind']!='version'];
             if r['kind']=='game':
                 for c in self.store.family(nid)[1:]:
-                    st=collected(c['id']);z=QTreeWidgetItem(x,[['○','◐','●'][st]+'  '+('★ ' if c['id'] in self.store.recommendations(nid) else '')+c['name']+f"  ·  {c['year']}  {c['platform']}"]);z.setData(0,USER,c['id']);z.setData(0,USER+1,(c['name']+' '+search(c['platform'])).casefold());z.setData(0,USER+2,c['parent']!=nid);z.setToolTip(0,c['name']);z.setForeground(0,QColor(game_color(st,c['id'] in self.store.recommendations(nid))));children.append([st]);
+                    st=collected(c['id']);z=QTreeWidgetItem(x,[['○','◐','●'][st]+'  '+('★ ' if c['id'] in self.store.recommendations(nid) else '')+c['name']+f"  ·  {c['year']}  {c['platform']}"]);z.setData(0,USER,c['id']);z.setData(0,USER+1,(c['name']+' '+search(c['platform'])).casefold());z.setData(0,USER+2,c['parent']!=nid);z.setToolTip(0,c['name']);z.setForeground(0,QColor(game_color(st,c['id'] in self.store.recommendations(nid),c['rom_required'])));children.append([st]);
                     if c['id']==id and (found is None or preferred==nid or (preferred is None and c['parent']==nid)):found=z
                 items=[x.takeChild(0) for _ in range(x.childCount())];items.sort(key=lambda item:tuple(self.store.get(item.data(0,USER))[k] for k in ('year','month','day','name')));x.addChildren(items)
-            statuses=([status] if game else [])+[v for group in children for v in group];n=2 if statuses and all(v==2 for v in statuses) else 1 if any(v>0 for v in statuses) else 0;display=status if game else n;prefix=['○','◐','●'][display];recommended=game and nid in self.store.recommendations(nid);x.setText(0,prefix+'  '+('★ ' if recommended else '')+text);x.setForeground(0,QColor(game_color(display,recommended) if game else '#ececec'))
+            statuses=([status] if game else [])+[v for group in children for v in group];n=2 if statuses and all(v==2 for v in statuses) else 1 if any(v>0 for v in statuses) else 0;display=status if game else n;prefix=['○','◐','●'][display];recommended=game and nid in self.store.recommendations(nid);x.setText(0,prefix+'  '+('★ ' if recommended else '')+text);x.setForeground(0,QColor(game_color(display,recommended,r['rom_required']) if game else '#ececec'))
             if not game:
                 font=x.font(0);font.setBold(True);x.setFont(0,font)
             x.setExpanded(nid in opened or not opened)
@@ -210,7 +210,8 @@ class Main(QMainWindow):
         for x in rows:
             recommended=isbase and x['id'] in self.store.recommendations(id)
             i=QListWidgetItem(('★ ' if recommended else '')+f"{x['name']}\n{x['year']} · {x['platform']}");i.setData(USER,x['id']);ls.addItem(i)
-            if recommended:i.setForeground(QColor('#77bd96'))
+            if not x['rom_required']:i.setForeground(QColor(game_color(2,recommended,False)))
+            elif recommended:i.setForeground(QColor('#77bd96'))
         def create():
             self.create('version',id)
         def link_or_unlink():

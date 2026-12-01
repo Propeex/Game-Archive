@@ -108,4 +108,28 @@ class UITests(unittest.TestCase):
             self.app.processEvents()
             tabs=self.w.findChildren(QTabWidget)
             self.assertEqual(any(t.tabText(i)=='BIOS' for t in tabs if not t.isHidden() for i in range(t.count())),visible,code)
+    def test_rom_exempt_blue(self):
+        from PySide6.QtWidgets import QListWidget
+        series=self.s.create('series','색상 테스트')
+        a=self.s.create('game','원작',series,1986,'NES')
+        b=self.s.create('game','다른 원작',series,1987,'NES')
+        v=self.s.create('version','관련판',a,1993,'SNES')
+        self.s.link(b,v);self.s.set_recommendations(a,[a,v])
+        self.s.update(a,rom_required=False);self.s.update(v,rom_required=False)
+        self.w.refresh(a)
+        def colors(nid):
+            result=[];it=QTreeWidgetItemIterator(self.w.tree)
+            while it.value():
+                if it.value().data(0,USER)==nid:result.append(it.value().foreground(0).color().name())
+                it+=1
+            return result
+        self.assertEqual(colors(a),['#79adff'])
+        self.assertEqual(colors(v),['#79adff','#79adff'])
+        self.assertEqual(colors(b),['#e47b7b'])
+        related=[lst.item(i) for lst in self.w.findChildren(QListWidget) for i in range(lst.count()) if lst.item(i).data(USER)==v]
+        self.assertTrue(related);self.assertTrue(all(i.foreground().color().name()=='#79adff' for i in related))
+        self.s.update(a,rom_required=True);self.w.refresh(a)
+        self.assertEqual(colors(a),['#77bd96'])
+        self.assertEqual(game_color(2,False,False),'#79adff')
+        self.assertEqual(game_color(0,True,False),'#79adff')
 if __name__=='__main__':unittest.main()

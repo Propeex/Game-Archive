@@ -59,3 +59,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.6: BIOS/BIOS_ZIP은 검증된 MD5 메타데이터만, bios_supported로 탭/경고 제어. ZIP 멤버 검증, 기존 자료 보존. ctr_verify_rebuilt_cia는 makerom CFA Program ID/서명 변경만 허용하며 나머지 실제 데이터 및 TMD 해시 필수.
 
 - v0.9.7: ctr_pack_cia 공통 사용, makerom -ver 및 dense 임시 슬롯 후 원래 번호 복원. ctr_restore_cia_indexes는 검증된 로컬 생성 CIA만 대상으로 헤더/TMD/티켓 권한 재구성, 사용자 데이터 수정 금지. 실제 게임 테스트와 합성 테스트 구분.
+
+- v0.9.8: game_color(status,recommended,rom_required)에서 ROM 면제 파란색 최우선. 메인 트리의 원작/관련판 및 관련 작품 목록에 적용.
