@@ -189,6 +189,37 @@ class Tests(unittest.TestCase):
         self.assertEqual(set(ctr_cia_parts(cia)[0]),{0})
         out2=w/'repatched.cia';ctr_rebuild(cia,[patch],w,out2,output_kind='cia')
         self.assertEqual(set(ctr_cia_parts(out2)[0]),{0})
+        # Actual partial update RomFS, updated executable, original Program ID in ExHeader.
+        with ctr_tools() as engines:
+            tool=engines['3dstool'];u=w/'update_files';u.mkdir();(u/'story.txt').write_bytes(b'updated story')
+            ctr_run(tool,['-cvtf','romfs','urom.bin','--romfs-dir',u.name],w,[w/'urom.bin'])
+            ctr_write_exefs(w/'uexe.bin',{b'.code':b'updated executable'*100})
+            uh=bytearray((w/'header.bin').read_bytes());utitle=title|(0xe<<32)
+            struct.pack_into('<Q',uh,0x108,utitle);struct.pack_into('<Q',uh,0x118,utitle)
+            (w/'uheader.bin').write_bytes(uh)
+            update_ncch=w/'update.cxi'
+            ctr_run(tool,['-cvtf','cxi',update_ncch.name,'--header','uheader.bin','--exh','exh.bin','--exefs','uexe.bin','--romfs','urom.bin','--not-encrypt'],w,[update_ncch])
+        # A synthetic plaintext CIA header/TMD; no keys or authentic Nintendo signatures.
+        data=update_ncch.read_bytes();h=bytearray(0x2020);struct.pack_into('<I',h,0,0x2020)
+        body=0x140;tmd=bytearray(body+0x9c4+0x30)
+        struct.pack_into('>I',tmd,0,0x10004);struct.pack_into('>Q',tmd,body+0x4c,utitle)
+        struct.pack_into('>HH',tmd,body+0x9c,16,1)
+        struct.pack_into('>Q',tmd,body+0x9c4+8,len(data));tmd[body+0x9c4+16:body+0x9c4+48]=hashlib.sha256(data).digest()
+        struct.pack_into('<I',h,16,len(tmd));struct.pack_into('<Q',h,24,len(data));h[0x20]=128
+        update_cia=w/'update.cia';update_cia.write_bytes(h+b'\0'*(ctr_align(len(h))-len(h))+tmd+b'\0'*(ctr_align(len(tmd))-len(tmd))+data)
+        self.assertEqual(ctr_update_info(update_cia),(utitle,16))
+        updated=w/'updated.3ds';ctr_rebuild(cci,[],w,updated,output_kind='3ds',update=update_cia)
+        self.assertEqual(digest(cci),old)
+        with ctr_tools() as engines:
+            tool=engines['3dstool'];parts=ctr_ncsd_parts(updated);p=w/'updated0.cxi';ctr_copy_range(updated,p,*parts[0])
+            ctr_run(tool,['-xvtf','cxi',p.name,'--romfs','updated_rom.bin','--exefs','updated_exe.bin'],w,[w/'updated_rom.bin',w/'updated_exe.bin'])
+            (w/'merged').mkdir();ctr_run(tool,['-xvtf','romfs','updated_rom.bin','--romfs-dir','merged'],w,[w/'merged'])
+            self.assertEqual((w/'merged'/'keep.txt').read_bytes(),b'keep unchanged');self.assertEqual((w/'merged'/'story.txt').read_bytes(),b'updated story')
+            self.assertEqual(ctr_exefs_entries(w/'updated_exe.bin')[b'.code'],b'updated executable'*100)
+        # Ensure updated output remains compatible with the existing translation pipeline.
+        translated=w/'updated_translated.3ds';ctr_rebuild(updated,[patch],w,translated,output_kind='3ds')
+        self.assertTrue(translated.is_file())
+
     def test_wii_rvz_import(self):
         from unittest.mock import patch
         w=self.s.create('game','Wii 테스트',self.series,2007,'WII')
