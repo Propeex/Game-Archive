@@ -64,11 +64,11 @@ class UITests(unittest.TestCase):
         with patch('app.ctr_local_material',return_value=None),patch('app.ctr_local_engine'):
             self.assertEqual(Main.ctr_key_dialog(owner,Path('test.cia'),'plain','본편'),{})
             owner.boot9_guide.assert_not_called()
-            self.assertEqual(Main.ctr_key_dialog(owner,Path('test.cia'),'cia','본편'),{'boot9':str(path)})
+            self.assertEqual(Main.ctr_key_dialog(owner,Path('test.cia'),'cia','본편'),{'boot9':str(path),'seeddb':str(Path(self.s.data)/'3DSKeys'/'seeddb.bin')})
             owner.boot9_guide.assert_called_once()
         owner.boot9_guide.reset_mock()
         with patch('app.ctr_local_material',return_value=path),patch('app.ctr_local_engine'):
-            self.assertEqual(Main.ctr_key_dialog(owner,Path('test.cia'),'cia','본편'),{'boot9':str(path)})
+            self.assertEqual(Main.ctr_key_dialog(owner,Path('test.cia'),'cia','본편'),{'boot9':str(path),'seeddb':str(Path(self.s.data)/'3DSKeys'/'seeddb.bin')})
             owner.boot9_guide.assert_not_called()
         owner.boot9_guide.return_value=None
         with patch('app.ctr_local_material',return_value=None),patch('app.ctr_local_engine') as engine:

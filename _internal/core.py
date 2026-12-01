@@ -1372,20 +1372,64 @@ def ctr_local_engine(keys):
         return CryptoEngine(boot9=str(boot))
     except Exception:raise ValueError('로컬 boot9 자료를 읽을 수 없습니다. 올바른 본인 소유 파일이 필요합니다.') from None
 
+def ctr_seeddb_entries(path):
+    p=Path(path);size=p.stat().st_size
+    if size<16 or size>16+32*100000 or (size-16)%32:raise ValueError('seeddb.bin 파일 크기 오류')
+    raw=p.read_bytes();count=ctr_u(raw,0)
+    if count!=(len(raw)-16)//32 or not count:raise ValueError('seeddb.bin 항목 수 오류 또는 비어 있는 파일')
+    entries={}
+    for offset in range(16,len(raw),32):
+        tid=ctr_u(raw,offset,8);seed=raw[offset+8:offset+24]
+        if not tid or tid in entries and entries[tid]!=seed:raise ValueError('seeddb.bin Title ID 중복 또는 오류')
+        entries[tid]=seed
+    return entries
+
+def ctr_register_seeddb(source,data):
+    entries=ctr_seeddb_entries(source);folder=Path(data)/'3DSKeys';folder.mkdir(parents=True,exist_ok=True)
+    dest=folder/'seeddb.bin';merged={}
+    if dest.is_file():merged=ctr_seeddb_entries(dest)
+    merged.update(entries)
+    raw=len(merged).to_bytes(4,'little')+bytes(12)+b''.join(tid.to_bytes(8,'little')+seed+bytes(8) for tid,seed in sorted(merged.items()))
+    fd,name=tempfile.mkstemp(prefix='seeddb-',suffix='.tmp',dir=folder);os.close(fd);tmp=Path(name)
+    try:tmp.write_bytes(raw);os.replace(tmp,dest)
+    finally:tmp.unlink(missing_ok=True)
+    return len(merged)
+
+def ctr_seed_for_header(h,keys):
+    if not h[0x18f]&0x20:return None
+    from pyctr.util import config_dirs
+    tid=ctr_u(h,0x118,8);candidates=[]
+    if keys.get('seeddb'):candidates.append(Path(keys['seeddb']))
+    candidates.append(Path(keys['boot9']).with_name('seeddb.bin'))
+    candidates.extend(Path(p)/'seeddb.bin' for p in config_dirs)
+    wrong=False;invalid=False
+    for p in dict.fromkeys(candidates):
+        if not p.is_file():continue
+        try:entries=ctr_seeddb_entries(p)
+        except (ValueError,OSError):invalid=True;continue
+        seed=entries.get(tid)
+        if seed is None:continue
+        if hashlib.sha256(seed+h[0x118:0x120]).digest()[:4]==h[0x114:0x118]:return seed
+        wrong=True
+    reason='게임의 seed 검증값 불일치' if wrong else 'seeddb.bin 파일 형식 오류' if invalid else '해당 게임의 seed 누락'
+    raise ValueError(f'SEEDDB 필요: {reason} (Title ID {tid:016X}). 설정에서 본인 기기의 seeddb.bin을 등록하고 다시 시도하세요.')
+
 def ctr_local_ncch_keys(path,off,keys):
-    from pyctr.type.ncch import NCCHReader
+    from pyctr.type.ncch import NCCHReader,NCCHSeedError
     from pyctr.crypto import Keyslot
+    from pyctr.crypto.seeddb import MissingSeedError
+    h,_=ctr_ncch_header(path,off,plaintext=False)
+    seed=ctr_seed_for_header(h,keys)
     engine=ctr_local_engine(keys)
     try:
-        seedpath=Path(keys['boot9']).with_name('seeddb.bin')
-        if seedpath.is_file():
-            from pyctr.crypto.seeddb import load_seeddb
-            with seedpath.open('rb') as seed:load_seeddb(seed)
         with Path(path).open('rb') as f:
             f.seek(off)
-            with NCCHReader(f,closefd=False,crypto=engine,load_sections=False) as reader:
+            with NCCHReader(f,closefd=False,crypto=engine,seed=seed,load_sections=False) as reader:
                 return {'primary':engine.key_normal[reader.main_keyslot],'secondary':engine.key_normal[Keyslot.NCCHExtraKey]}
-    except Exception:raise ValueError('로컬 boot9/seeddb 자료로 NCCH를 복호화할 수 없습니다.') from None
+    except (MissingSeedError,NCCHSeedError):
+        raise ValueError(f'SEEDDB 필요: 해당 게임의 seed를 사용할 수 없습니다 (Title ID {ctr_u(h,0x118,8):016X}).') from None
+    except Exception as e:
+        raise ValueError(f'NCCH 복호화 초기화 실패 ({type(e).__name__}, 암호화 방식 0x{h[0x18b]:02X}, Title ID {ctr_u(h,0x118,8):016X}). Boot9는 인식되었습니다. 오류 화면을 확인하세요.') from None
 
 def ctr_manual_files(root):
     root=Path(root);result={}

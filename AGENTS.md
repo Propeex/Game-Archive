@@ -43,3 +43,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.0: CIA 수동 분해/재조립은 HackingToolkit9DS V12 구조 호환, 기존 내장 엔진 사용. 임시 작업 폴더와 추가 콘텐츠 보존. PC 복호화 자료는 PyCTR와 사용자 로컬 boot9/seeddb만 이용, 키를 업로드/로그/배포하지 않는다. GC와 Wii RVZ→ISO 공통 처리.
 
 - v0.9.1: 최초 암호화 작업에서 유효한 Boot9가 없으면 Main.boot9_guide() 표시. ctr_register_boot9()는 보호 영역 해시 검증 후 로컬 3DSKeys에 원자적으로 저장. PyCTR 글로벌 키 캐시와 무관하게 파일 검증. 시스템 파일을 GitHub에 업로드하지 않는다.
+
+- v0.9.2: ctr_seeddb_entries/ctr_register_seeddb/ctr_seed_for_header로 로컬 seeddb 등록, 병합, 타이틀별 검증. 오류에 키 값은 표시하지 않는다. Main.seeddb_guide()에서 사용자 로컬 파일 등록. 암호화 자료를 릴리스에 포함하지 않는다.

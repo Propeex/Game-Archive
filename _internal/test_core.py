@@ -456,4 +456,24 @@ class Tests(unittest.TestCase):
             source.write_bytes(protected)
             self.assertEqual(ctr_register_boot9(source,data).name,'boot9_prot.bin')
             self.assertEqual(ctr_local_material(data).name,'boot9_prot.bin')
+    def test_seeddb_registration_and_diagnostics(self):
+        from unittest.mock import patch
+        tid=0x0004000001234500;seed=bytes(range(16));data=self.base/'seed_metadata';data.mkdir()
+        p=self.base/'seed_fixture.bin'
+        p.write_bytes(bytes([1])+bytes(15)+tid.to_bytes(8,'little')+seed+bytes(8))
+        self.assertEqual(ctr_register_seeddb(p,data),1)
+        saved=data/'3DSKeys'/'seeddb.bin';self.assertEqual(ctr_seeddb_entries(saved),{tid:seed})
+        h=bytearray(512);h[0x118:0x120]=tid.to_bytes(8,'little');h[0x18f]=0x20
+        h[0x114:0x118]=hashlib.sha256(seed+h[0x118:0x120]).digest()[:4]
+        keys={'boot9':str(data/'boot9.bin'),'seeddb':str(saved)}
+        with patch('pyctr.util.config_dirs',[]):
+            self.assertEqual(ctr_seed_for_header(h,keys),seed)
+            h[0x114:0x118]=bytes(4)
+            with self.assertRaisesRegex(ValueError,'검증값 불일치'):ctr_seed_for_header(h,keys)
+            h[0x118:0x120]=(tid+1).to_bytes(8,'little')
+            with self.assertRaisesRegex(ValueError,'seed 누락'):ctr_seed_for_header(h,keys)
+            h[0x18f]=0;self.assertIsNone(ctr_seed_for_header(h,keys))
+        p.write_bytes(bytes(16))
+        with self.assertRaises(ValueError):ctr_register_seeddb(p,data)
+        self.assertEqual(ctr_seeddb_entries(saved),{tid:seed})
 if __name__=='__main__':unittest.main(verbosity=2)

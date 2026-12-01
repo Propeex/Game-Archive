@@ -4,6 +4,7 @@ Windows용 개인 게임 시리즈·수집·파일 관리 프로그램. 게임�
 
 ## 다운로드 및 개발 상태
 - [최신 릴리스](https://github.com/Propeex/Game-Archive/releases/latest) — Windows ZIP 다운로드.
+- v0.9.2: seeddb 등록 및 복호화 오류 세분화.
 - v0.9.1: 최초 Boot9 추출 안내 및 검증된 로컬 자료 영구 등록.
 - v0.9.0: CIA 수동 분해/재조립, 로컬 복호화 자료 자동 인식, GC RVZ→ISO.
 - v0.8.0: 암호화 본편, 다중 콘텐츠 CIA, DLC 탭 및 별도 복호화 작업용 사본.
@@ -15,7 +16,7 @@ Windows용 개인 게임 시리즈·수집·파일 관리 프로그램. 게임�
 - v0.6.0: 복호화된 3DS/CIA/CXI 내부 RomFS·ExeFS 한글패치 및 재구성, 3DS 도구 내장.
 - v0.5.0: MD5/CRC32/SHA-256, Xdelta 내장, 파일 기반 한글화 상태, 추가 탭 제거, 원작별 복수 추천, ROM 면제 및 목록 색상 개편.
 - Python 3.10~3.13 필요. 압축을 풀고 Game Archive.exe를 실행한다.
-- v0.9.0 Windows CI 테스트, 빌드 및 릴리스 성공. ZIP/체크섬 업로드 확인.
+- v0.9.1 Windows CI 51개 통과 및 배포 성공. v0.9.2 검증 진행 중. ZIP/체크섬 업로드 확인.
 - 네이티브 Windows 탐색기 드래그, 시작 시간 및 설치 용량 실측, 자동 업데이트 후 재시작은 실환경 확인이 필요하다.
 - 새 대화에서 [AGENTS.md](AGENTS.md), [docs/PROJECT.md](docs/PROJECT.md), [CHANGELOG.md](CHANGELOG.md)를 읽고 이어간다.
 
