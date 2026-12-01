@@ -13,10 +13,12 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - 파일명 고정 형식과 참조 파일(CUE, M3U 등)은 구동을 망가뜨리지 않도록 처리한다.
 
 ## 개발/검증/릴리스
-현재 코드 구조는 _internal/app.py (PySide6 GUI), core.py (SQLite Store), legacy.py (하위 파일 처리), platforms.py (기종/BIOS 카탈로그), updater.py (릴리스 업데이트), launcher.c (Windows GUI 실행기)이다. 소스가 업로드되지 않았다면 최신 ZIP에서 이 구조를 복원한다.
+현재 코드 구조는 _internal/app.py (PySide6 GUI), core.py (SQLite Store), legacy.py (하위 파일 처리), platforms.py (기종/BIOS 카탈로그), updater.py (릴리스 업데이트), launcher.c (Windows GUI 실행기)이다. 이 저장소의 main 브랜치가 개발 기준이다. v0.4.0부터 GitHub에 소스와 테스트, Windows 빌드 도구가 등록되어 있다.
 - 핵심 테스트: cd _internal && python -m unittest -v test_core test_updater
 - UI 테스트: python -m unittest -v test_ui (Qt Essentials 필요; offscreen은 실제 Windows DnD를 대체하지 못함)
-- SemVer. 변경할 때마다 CHANGELOG.md, docs/PROJECT.md의 현재 상태, _internal/updater.py VERSION 및 version.txt를 일치시킨다.
+- SemVer. 변경할 때마다 CHANGELOG.md, docs/PROJECT.md의 현재 상태, docs/RELEASE_NOTES.md, _internal/updater.py VERSION 및 version.txt를 일치시킨다. version.txt 변경 커밋을 main에 반영하면 CI 릴리스가 시작된다.
+- 로컬 ZIP만 만들어 작업을 끝내지 않는다. GitHub에 직접 소스를 커밋하고 CI의 테스트/빌드/패키징 및 릴리스 생성 성공을 확인한다. Release API에서 실제 ZIP 및 SHA-256 자산이 업로드되었는지 검증한 후에만 배포 완료로 기록한다.
+- Windows GUI 실행기는 tools/build_launcher.cmd로 MSVC에서 빌드하고 tools/build_icon.py가 원본 아이콘 아트워크를 ICO로 변환한다. tools/package_release.py는 허용된 앱 파일만 패키징한다.
 - 실제 Windows 테스트와 CI 결과를 확인한다. 미검증 기능은 명시한다.
 - 릴리스 자산 이름은 Game_Archive_Windows.zip 및 Game_Archive_Windows.zip.sha256. 최신 안정 릴리스만 자동 설치 대상으로 사용한다.
 - 임시 다운로드 후 SHA-256 검증, ZIP 파일 허용 목록 검사, 프로그램 종료 후 교체, 실패 시 기존 파일 복원, 다시 시작. 사용자 파일이나 .venv를 포함하지 않는다.
