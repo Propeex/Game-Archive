@@ -66,3 +66,5 @@
 - 기존 관리된 원본/한글판 이름을 최초 화면 로딩 시 자동 변경. DB 백업, CUE/M3U 참조 갱신, 휴지통 포함. 고정 파일명 포맷과 불완전/충돌/비정형 묶음은 안전을 위해 보존하고 안내.
 
 실제 사용자 파일과 Windows 탐색기 드래그/자동 업데이트 실환경 테스트는 별도 필요.
+
+- v0.6.2 릴리스 ZIP 및 체크섬 배포 확인. Windows 테스트/빌드/배포 단계 성공. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46708080037) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.6.2). 소스 커밋 14802adae2174faeeaf543dfde49ac45c797f4c9. 실제 사용자 보관 파일 마이그레이션 미검증.
