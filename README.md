@@ -4,6 +4,7 @@ Windows용 개인 게임 시리즈·수집·파일 관리 프로그램. 게임�
 
 ## 다운로드 및 개발 상태
 - [최신 릴리스](https://github.com/Propeex/Game-Archive/releases/latest) — Windows ZIP 다운로드.
+- v0.9.1: 최초 Boot9 추출 안내 및 검증된 로컬 자료 영구 등록.
 - v0.9.0: CIA 수동 분해/재조립, 로컬 복호화 자료 자동 인식, GC RVZ→ISO.
 - v0.8.0: 암호화 본편, 다중 콘텐츠 CIA, DLC 탭 및 별도 복호화 작업용 사본.
 - v0.7.1: 암호화된 업데이트 CIA 등록 및 사용자 소유 AES 키를 통한 로컬 복호화.

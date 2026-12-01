@@ -1326,13 +1326,37 @@ def ctr_prepared_base(source,keys,work,progress=None,all_parts=False):
 
 # Local automatic key handling: only files already supplied by the user.
 # PyCTR is the PC-side crypto library; GodMode9 is not a Windows executable.
+def ctr_boot9_bytes(path):
+    from pyctr.crypto.engine import BOOT9_PROT_HASH
+    p=Path(path)
+    if not p.is_file() or p.stat().st_size not in (0x8000,0x10000):
+        raise ValueError('Boot9 파일 크기가 올바르지 않습니다. 32 KiB 또는 64 KiB 파일을 선택하세요.')
+    with p.open('rb') as f:raw=f.read(0x10001)
+    if len(raw) not in (0x8000,0x10000) or hashlib.sha256(raw[-0x8000:]).hexdigest()!=BOOT9_PROT_HASH:
+        raise ValueError('Boot9 보호 영역의 SHA-256이 일치하지 않습니다. 올바른 파일을 선택하세요.')
+    return raw
+
+def ctr_register_boot9(source,data):
+    raw=ctr_boot9_bytes(source)
+    folder=Path(data)/'3DSKeys';folder.mkdir(parents=True,exist_ok=True)
+    dest=folder/('boot9.bin' if len(raw)==0x10000 else 'boot9_prot.bin')
+    if dest.exists() and dest.read_bytes()==raw:return dest
+    fd,name=tempfile.mkstemp(prefix='boot9-',suffix='.tmp',dir=folder);os.close(fd);tmp=Path(name)
+    try:
+        tmp.write_bytes(raw);os.replace(tmp,dest)
+    finally:tmp.unlink(missing_ok=True)
+    return dest
+
 def ctr_local_material(data):
     from pyctr.util import config_dirs
     dirs=[Path(data)/'3DSKeys',*map(Path,config_dirs)]
     for folder in dirs:
         for name in ('boot9.bin','boot9_prot.bin'):
             p=folder/name
-            if p.is_file():return p
+            if p.is_file():
+                try:ctr_boot9_bytes(p)
+                except (ValueError,OSError):continue
+                return p
     return None
 
 def ctr_local_engine(keys):
@@ -1344,7 +1368,7 @@ def ctr_local_engine(keys):
         logging.getLogger(name).disabled=True
     try:
         boot=Path(keys['boot9'])
-        if not boot.is_file():raise ValueError()
+        ctr_boot9_bytes(boot)
         return CryptoEngine(boot9=str(boot))
     except Exception:raise ValueError('로컬 boot9 자료를 읽을 수 없습니다. 올바른 본인 소유 파일이 필요합니다.') from None
 

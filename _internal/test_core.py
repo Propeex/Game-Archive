@@ -438,4 +438,22 @@ class Tests(unittest.TestCase):
         archive=self.base/'archive.7z'
         with py7zr.SevenZipFile(archive,'w',filters=[{'id':py7zr.FILTER_LZMA}]) as z:z.write(p,'fixture.bin')
         out=self.base/'extracted';out.mkdir();extract_dolphin_archive(archive,out);self.assertEqual((out/'fixture.bin').read_bytes(),p.read_bytes())
+    def test_boot9_registration(self):
+        from unittest.mock import patch
+        protected=bytes(range(256))*128
+        source=self.base/'my_dump.bin';source.write_bytes(bytes(0x8000)+protected)
+        data=self.base/'boot9_metadata';data.mkdir()
+        expected=hashlib.sha256(protected).hexdigest()
+        with patch('pyctr.crypto.engine.BOOT9_PROT_HASH',expected),patch('pyctr.util.config_dirs',[]):
+            self.assertIsNone(ctr_local_material(data))
+            saved=ctr_register_boot9(source,data)
+            self.assertEqual(saved,data/'3DSKeys'/'boot9.bin');self.assertEqual(saved.read_bytes(),source.read_bytes())
+            source.unlink();self.assertEqual(ctr_local_material(data),saved)
+            invalid=self.base/'bad.bin';invalid.write_bytes(bytes(0x8000))
+            with self.assertRaises(ValueError):ctr_register_boot9(invalid,data)
+            self.assertEqual(ctr_local_material(data),saved)
+            saved.write_bytes(bytes(0x10000));self.assertIsNone(ctr_local_material(data))
+            source.write_bytes(protected)
+            self.assertEqual(ctr_register_boot9(source,data).name,'boot9_prot.bin')
+            self.assertEqual(ctr_local_material(data).name,'boot9_prot.bin')
 if __name__=='__main__':unittest.main(verbosity=2)

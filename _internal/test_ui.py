@@ -51,4 +51,19 @@ class UITests(unittest.TestCase):
             job=self.w.job;gate.set()
             if job:job.wait(5000)
             self.app.processEvents()
+    def test_boot9_prompt_only_when_missing(self):
+        from unittest.mock import patch
+        from pathlib import Path
+        path=Path(self.t.name)/'boot9.bin'
+        with patch('app.ctr_local_material',return_value=None),patch.object(self.w,'boot9_guide',return_value=path) as guide,patch('app.ctr_local_engine'):
+            self.assertEqual(self.w.ctr_key_dialog(Path('test.cia'),'plain','본편'),{})
+            guide.assert_not_called()
+            self.assertEqual(self.w.ctr_key_dialog(Path('test.cia'),'cia','본편'),{'boot9':str(path)})
+            guide.assert_called_once()
+        with patch('app.ctr_local_material',return_value=path),patch.object(self.w,'boot9_guide') as guide,patch('app.ctr_local_engine'):
+            self.assertEqual(self.w.ctr_key_dialog(Path('test.cia'),'cia','본편'),{'boot9':str(path)})
+            guide.assert_not_called()
+        with patch('app.ctr_local_material',return_value=None),patch.object(self.w,'boot9_guide',return_value=None),patch('app.ctr_local_engine') as engine:
+            self.assertIsNone(self.w.ctr_key_dialog(Path('test.cia'),'cia','본편'))
+            engine.assert_not_called()
 if __name__=='__main__':unittest.main()
