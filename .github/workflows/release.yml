@@ -1,0 +1,44 @@
+name: Windows release
+on:
+  push:
+    branches: [main]
+    paths: [version.txt]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check -r _internal/requirements.txt
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          Push-Location _internal
+          python -m unittest -v test_core test_updater test_ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+      - name: Package and verify version
+        shell: pwsh
+        run: |
+          $version = (Get-Content version.txt -Raw).Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          $actual = python -c "import sys;sys.path.insert(0,'_internal');import updater;print(updater.VERSION)"
+          if ($actual -ne $version) { throw 'Version mismatch' }
+          python tools/package_release.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish stable release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = 'v' + (Get-Content version.txt -Raw).Trim()
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { Write-Host 'Release already exists; increment version.'; exit 0 }
+          gh release create $tag dist/Game_Archive_Windows.zip dist/Game_Archive_Windows.zip.sha256 --target $env:GITHUB_SHA --title "Game Archive $tag" --generate-notes --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
