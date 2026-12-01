@@ -74,4 +74,30 @@ class UITests(unittest.TestCase):
         with patch('app.ctr_local_material',return_value=None),patch('app.ctr_local_engine') as engine:
             self.assertIsNone(Main.ctr_key_dialog(owner,Path('test.cia'),'cia','본편'))
             engine.assert_not_called()
+    def test_manual_cia_editor_modeless(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from PySide6.QtCore import Qt
+        series=self.s.create('series','CIA 시리즈')
+        game=self.s.create('game','수동 테스트',series,2015,'3DS')
+        self.s.add_tab(game,'patch')
+        tmp=tempfile.TemporaryDirectory(dir=self.t.name);work=Path(tmp.name);edit=work/'CIA_Unpacked';edit.mkdir()
+        state={'temp':tmp,'work':work,'session':{'edit':edit},'id':game,'name':'수동 테스트','expected':{}}
+        self.w.manual_session=state
+        try:
+            with patch('app.QDesktopServices.openUrl',return_value=True):
+                self.w.show_manual_editor(state)
+            self.assertFalse(state['dialog'].isModal())
+            self.assertEqual(state['dialog'].windowModality(),Qt.WindowModality.NonModal)
+            self.assertTrue(self.w.centralWidget().isEnabled())
+            self.assertEqual(self.w.tab,'patch')
+            self.w.refresh(game)
+            self.assertIs(self.w.manual_session,state)
+            self.assertTrue(work.exists())
+            self.assertFalse(self.w.close())
+        finally:
+            self.w.finish_manual_cia()
+        self.assertFalse(work.exists())
+        self.assertIsNone(self.w.manual_session)
 if __name__=='__main__':unittest.main()
