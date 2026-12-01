@@ -1,4 +1,4 @@
-Game Archive v0.7.1 | Windows 10/11 x64 development preview
+Game Archive v0.8.0 | Windows 10/11 x64 development preview
 GitHub: https://github.com/Propeex/Game-Archive
 Releases: https://github.com/Propeex/Game-Archive/releases
 
@@ -95,3 +95,10 @@ Xdelta: https://github.com/jmacd/xdelta/releases/tag/v3.2.2 (Apache-2.0 및 업�
 - 키는 작업 중 메모리에서만 사용, DB/로그/배포본에 저장하지 않음. 키 내장, 키 검색 또는 다운로드 없음. 원본 CIA 보존, 임시 복호화 파일은 작업 후 제거.
 - NCCH ExHeader/ExeFS/ROMFS superblock 해시 검증 후 기존 업데이트 병합 및 한글패치 연계. 잘못된 키는 작업 중단.
 - 기존 복호화된 본편과 단일 콘텐츠 업데이트 지원 유지. 다중 콘텐츠, DLC, 암호화된 본편, 키 자동 도출 및 실제 상용 게임 호환성은 미지원/미검증. 임시 복호화 CIA는 공식 서명된 설치 파일이 아님.
+
+## Game Archive v0.8.0
+
+- 암호화된 3DS/CCI/CXI/CIA 본편도 로컬 사용자 소유 키로 복호화 후 업데이트 및 내부 한글패치 작업 가능. 원본/업데이트 키를 별도로 입력하며 콘텐츠별 Normal Key 지정 지원.
+- 다중 콘텐츠 CIA 복호화 및 검증. 일반 업데이트의 본편과 추가 비실행 콘텐츠를 구분해 병합하며 CIA는 추가 콘텐츠 보존, 3DS는 표준 설명서/Download Play 파티션에 한정. 별도 실행 콘텐츠 및 비표준 카트리지 파티션은 자동 병합하지 않음.
+- DLC 전용 탭: DLC CIA 등록, 암호화된 콘텐츠를 로컬 키로 복호화한 별도 작업용 CIA 생성. 일부 콘텐츠만 있는 DLC도 지원. DLC는 별도 타이틀이므로 본편 롬에 합치지 않음. 수정된 CIA는 공식 서명 파일이 아니며 설치/실행 호환성 미검증.
+- 키 내장/외부 조회/저장 없음. 각 콘텐츠의 TMD SHA-256 및 NCCH 내부 해시 검사, 원본 보존. 키 자동 도출, 모든 특수 콘텐츠/실기 호환성은 지원 또는 검증하지 않음.

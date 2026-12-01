@@ -3,9 +3,9 @@ from pathlib import Path, PurePosixPath
 import os, re, sqlite3, shutil, uuid, csv, codecs
 
 KINDS={'series':'시리즈','subseries':'세부 시리즈','game':'게임','version':'세부 버전'}
-ROLES={'original':'원본','korean':'한글판','patch':'한글패치','aux':'구동 관련 파일','update':'업데이트'}
+ROLES={'original':'원본','korean':'한글판','patch':'한글패치','aux':'구동 관련 파일','update':'업데이트','dlc':'DLC'}
 GAME_KINDS=('game','version')
-ROLE_DIRS={'original':'01_원본','korean':'02_한글판','patch':'03_한글패치','aux':'04_구동관련','update':'05_업데이트'}
+ROLE_DIRS={'original':'01_원본','korean':'02_한글판','patch':'03_한글패치','aux':'04_구동관련','update':'05_업데이트','dlc':'06_DLC'}
 
 def slug(name):
     s=re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_',name).strip(' .')[:70].rstrip(' .')

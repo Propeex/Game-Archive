@@ -254,6 +254,8 @@ class Tests(unittest.TestCase):
             ctr_transform_range(f,off+exoff,512,primary,ctr_ncch_counter(nh,2,exoff))
             ctr_transform_range(f,off+ro,rs,secondary,ctr_ncch_counter(nh,3,ro))
             f.seek(off+0x18b);f.write(b'\x01');f.seek(off+0x18f);f.write(bytes([nh[0x18f]&~4]))
+        with inner.open('r+b') as f:
+            f.seek(record+16);f.write(ctr_range_hash(inner,off,n))
         self.assertEqual(ctr_update_metadata(inner),(utitle,16,'ncch'))
         decoded=w/'inner_decoded.cia';ctr_prepare_update(inner,decoded,{'primary':primary,'secondary':secondary})
         self.assertEqual(ctr_update_info(decoded),(utitle,16))
@@ -261,6 +263,45 @@ class Tests(unittest.TestCase):
         failed=w/'inner_wrong.cia'
         with self.assertRaises(ValueError):ctr_prepare_update(inner,failed,{'primary':primary,'secondary':b'\0'*16})
         self.assertFalse(failed.exists())
+        # Test encrypted base CXI using synthetic NCCH data and independent keys.
+        base_enc=w/'encrypted_base.cxi';shutil.copy2(source,base_enc)
+        bh,bn=ctr_ncch_header(base_enc);unit=512<<bh[0x18e];eo=ctr_u(bh,0x1a0)*unit;ro=ctr_u(bh,0x1b0)*unit;rs=ctr_u(bh,0x1b4)*unit
+        eh2=ctr_read(base_enc,eo,512)
+        with base_enc.open('r+b') as f:
+            ctr_transform_range(f,0x200,0x800,primary,ctr_ncch_counter(bh,1,0x200))
+            for i in range(10):
+                name=eh2[16*i:16*i+8].split(b'\0',1)[0]
+                if not name:continue
+                pos=512+ctr_u(eh2,i*16+8);size=ctr_u(eh2,i*16+12)
+                ctr_transform_range(f,eo+pos,size,primary,ctr_ncch_counter(bh,2,eo),pos)
+            ctr_transform_range(f,eo,512,primary,ctr_ncch_counter(bh,2,eo))
+            ctr_transform_range(f,ro,rs,primary,ctr_ncch_counter(bh,3,ro))
+            f.seek(0x18f);f.write(bytes([bh[0x18f]&~4]))
+        self.assertEqual(ctr_base_mode(base_enc),'ncch');before=digest(base_enc)
+        with ctr_prepared_base(base_enc,{'primary':primary},w) as prep:
+            self.assertEqual(ctr_base_mode(prep),'plain')
+            ctr_rebuild(prep,[patch],w,w/'base_translated.cxi',output_kind='cxi')
+        self.assertEqual(digest(base_enc),before)
+        # Synthetic two-content encrypted CIA: nonzero content index uses a distinct CBC IV.
+        def multi_cia(path,tid,items):
+            hh=bytearray(0x2020);struct.pack_into('<I',hh,0,0x2020)
+            body=0x140;tm=bytearray(body+0x9c4+0x30*len(items))
+            struct.pack_into('>I',tm,0,0x10004);struct.pack_into('>Q',tm,body+0x4c,tid);struct.pack_into('>HH',tm,body+0x9c,16,len(items))
+            chunks=[]
+            for i,(idx,data) in enumerate(items):
+                rr=body+0x9c4+0x30*i
+                struct.pack_into('>IHHQ',tm,rr,idx,idx,1,len(data));tm[rr+16:rr+48]=hashlib.sha256(data).digest()
+                hh[0x20+idx//8]|=0x80>>(idx%8)
+                chunks.append(AES.new(key,AES.MODE_CBC,idx.to_bytes(2,'big')+bytes(14)).encrypt(data))
+            struct.pack_into('<I',hh,16,len(tm));struct.pack_into('<Q',hh,24,sum(len(x) for x in chunks))
+            path.write_bytes(hh+b'\0'*(ctr_align(len(hh))-len(hh))+tm+b'\0'*(ctr_align(len(tm))-len(tm))+b''.join(x+b'\0'*(ctr_align(len(x))-len(x)) for x in chunks))
+        multi=w/'multi.cia';multi_cia(multi,utitle,[(0,update_ncch.read_bytes()),(1,update_ncch.read_bytes())])
+        multi_plain=w/'multi_plain.cia';ctr_prepare_update(multi,multi_plain,{'title':key})
+        self.assertEqual(set(ctr_cia_parts(multi_plain,update=True)[0]),{0,1})
+        dlc=w/'dlc.cia';multi_cia(dlc,0x0004008c01234500,[(2,update_ncch.read_bytes()),(9,update_ncch.read_bytes())])
+        self.s.import_bundle(game,'dlc',[dlc]);dlc_plain=w/'dlc_plain.cia';ctr_prepare_cia(dlc,dlc_plain,{'title':key},dlc=True)
+        self.assertEqual(set(ctr_cia_parts(dlc_plain,dlc=True)[0]),{2,9})
+
 
 
     def test_wii_rvz_import(self):

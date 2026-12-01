@@ -37,3 +37,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.7.0: 3DS update 역할 및 applied_updates 테이블. ctr_merge_update는 복호화된 단일 콘텐츠 CIA의 본편 ID 일치 확인, RomFS/ExeFS 병합, ExHeader 보존, 재검증. 업데이트 적용판은 원본 역할에 별도 저장하고 한글패치 입력 우선. Dolphin 압축 해제는 py7zr로 변경, Setup v2 마커로 의존성 설치.
 
 - v0.7.1: ctr_update_metadata()는 암호화 CIA 등록 허용. ctr_prepare_update()는 사용자 제공 AES 키로 임시 사본만 복호화하며 CIA TMD 콘텐츠 해시 및 NCCH 영역 해시를 검사. 키를 코드/DB/로그/릴리스에 저장하지 말 것. Setup v3 의존성 설치. 암호화 본편 및 키 자동 도출 미지원.
+
+- v0.8.0: ctr_prepare_cia 및 ctr_prepared_base는 사용자 제공 키로 암호화 본편/다중 CIA/DLC를 처리. 키는 메모리에서만 사용. DLC 별도 탭과 작업용 CIA, 원본에 강제 병합 금지. TMD 해시 재구성은 공식 서명을 보존하지 않는다. 별도 실행 콘텐츠 자동 병합 금지.

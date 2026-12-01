@@ -306,11 +306,13 @@ class Main(QMainWindow):
             bundles=self.store.bundles(id,role);page=DropArea(lambda paths,role=role:self.import_files(id,role,paths),empty=not bundles);pl=page.layout_;pl.setAlignment(Qt.AlignmentFlag.AlignTop);tabs.addTab(page,ROLES[role]);
             for b in bundles:
                 box=QFrame();box.setObjectName('filecard');line=QHBoxLayout(box);files=self.store.bundle_files(b);root=self.store.bundle_root(b);manifest=json.loads(b['manifest']);name=next(iter(manifest),r['name']) if len(manifest)==1 else canonical_name(r['name'],role,b['region']);name+=f'  ·  {len(files)}개 파일' if len(manifest)>1 else '';meta=' · '.join(x for x in (b['memo'],'보관용' if role=='patch' and self.store.is_archive_only(b) else '') if x);text='⠿  '+name+ ('\n'+meta if meta else '');line.addWidget(DragText(text,[root] if any(p.parent!=root for p in files) else files),1)
-                if role in ('original','aux','update'):
+                if role in ('original','aux','update','dlc'):
                     edit=button('✎',lambda checked=False,b=b:self.memo(b));edit.setToolTip('버전/파일 메모 수정');line.addWidget(edit)
                 if role=='patch':
                     archive=button('▣',lambda checked=False,b=b:self.act(lambda:self.store.set_archive_only(b,not self.store.is_archive_only(b))))
                     archive.setCheckable(True);archive.setChecked(self.store.is_archive_only(b));archive.setToolTip('보관용 해제 (자동 적용 대상)' if archive.isChecked() else '보관용 설정 (한글판 자동 생성 제외)');archive.setObjectName('archiveOnly');line.addWidget(archive)
+                if role=='dlc' and files:
+                    dec=button('복호화',lambda checked=False,b=b:self.decrypt_dlc(id,b));dec.setToolTip('DLC 작업용 사본 생성 (공식 서명 없음)');line.addWidget(dec)
                 if files:
                     h=button('#',lambda checked=False,b=b:self.hash_dialog(b));h.setToolTip('MD5 / CRC32 / SHA-256 조회 및 검사');line.addWidget(h)
                 trash=button('',lambda checked=False,b=b:self.act(lambda:self.store.trash(b)));trash.setIcon(QIcon(str(Path(__file__).with_name('trash.svg'))));trash.setToolTip('휴지통으로 이동');line.addWidget(trash);pl.addWidget(box)
@@ -318,17 +320,17 @@ class Main(QMainWindow):
         def tab_changed(i):
             role=roles[i] if 0<=i<len(roles) else None
             if role:self.tab=role
-            remove_tab.setEnabled(role in ('patch','korean','aux','update'))
+            remove_tab.setEnabled(role in ('patch','korean','aux','update','dlc'))
         tabs.setCurrentIndex(roles.index(self.tab) if self.tab in roles else 0);tabs.currentChanged.connect(tab_changed);tab_changed(tabs.currentIndex())
         if code=='3DS' and self.store.patch_sources(id,False) and any(self.store.status(b)==2 for b in self.store.bundles(id,'update')):self.body.addWidget(button('업데이트 적용판 생성',lambda:self.apply_update_rom(id)))
         if self.store.state(id)['patch_ready']:self.body.addWidget(button('한글판 생성',lambda:self.patch(id)))
     def add_tab(self,id):
-        r=self.store.get(id);available=[v for k,v in ROLES.items() if k!='original' and k not in self.store.roles(id) and (r['rom_required'] or k=='aux') and (k!='update' or r['platform']=='3DS')]
+        r=self.store.get(id);available=[v for k,v in ROLES.items() if k!='original' and k not in self.store.roles(id) and (r['rom_required'] or k=='aux') and (k not in ('update','dlc') or r['platform']=='3DS')]
         if not available:return
         v=pick(self,'탭 추가','추가할 보관함',available)
         if v:self.tab=next(k for k,x in ROLES.items() if x==v);self.act(lambda:self.store.add_tab(id,self.tab))
     def remove_tab(self,id,role):
-        if role not in ('patch','korean','aux','update'):return
+        if role not in ('patch','korean','aux','update','dlc'):return
         if self.store.bundles(id,role):
             return QMessageBox.information(self,'탭 제거','파일을 먼저 휴지통으로 이동한 뒤 탭을 제거하세요. 파일은 자동 삭제하지 않습니다.')
         self.tab='original';self.act(lambda:self.store.remove_tab(id,role))
@@ -395,30 +397,55 @@ class Main(QMainWindow):
             u.addItem(p.name+f' · v{v}'+(' · 암호화' if mode!='plain' else ''),b['id'])
         if not u.count():return self.error('지원되는 업데이트 CIA가 없습니다.')
         f.addRow('원본',a);f.addRow('업데이트',u)
-        note=QLabel('암호화된 CIA는 본인이 보유한 해당 게임의 AES 키가 필요합니다. 키는 이번 작업에만 사용하며 저장하지 않습니다. 본편은 복호화된 파일이어야 합니다.');note.setWordWrap(True);f.addRow(note)
-        fields={}
-        for key,label in [('title','복호화된 Title Key'),('common','Common Normal Key (대체)'),('primary','NCCH Primary Normal Key'),('secondary','NCCH Secondary Normal Key')]:
-            field=QLineEdit();field.setEchoMode(QLineEdit.EchoMode.Password);field.setPlaceholderText('필요한 경우 · 32자리 16진수');fields[key]=field;f.addRow(label,field)
-        def key_visibility():
-            selected=next(b for b in updates if b['id']==u.currentData())
-            try:_,_,mode=ctr_update_metadata(self.store.bundle_files(selected)[0])
-            except (ValueError,OSError):mode='cia'
-            for key,field in fields.items():field.setEnabled(mode!='plain' and (mode=='cia' or key in ('primary','secondary')))
-        u.currentIndexChanged.connect(key_visibility);key_visibility()
+        note=QLabel('본편과 업데이트의 암호화 키는 각각 입력합니다. 원본 파일은 보존됩니다.');note.setWordWrap(True);f.addRow(note)
         if d.exec()!=QDialog.DialogCode.Accepted:return
         base,update=a.currentData(),u.currentData()
-        selected=next(b for b in updates if b['id']==update)
-        _,_,mode=ctr_update_metadata(self.store.bundle_files(selected)[0])
-        keys={k:w.text().strip() for k,w in fields.items() if w.isEnabled() and w.text().strip()} if mode!='plain' else None
-        for field in fields.values():field.clear()
-        if keys is not None:
-            try:
-                for k,v in keys.items():ctr_key(v,k)
-                if mode=='cia' and not (keys.get('title') or keys.get('common')):raise ValueError('Title Key 또는 Common Normal Key가 필요합니다.')
-                if mode=='ncch' and not keys.get('primary'):raise ValueError('NCCH Primary Normal Key가 필요합니다.')
-            except ValueError as e:return self.error(e)
+        basepath=self.store.bundle_files(next(b for b in bases if b['id']==base))[0]
+        upath=self.store.bundle_files(next(b for b in updates if b['id']==update))[0]
+        try:
+            base_mode=ctr_base_mode(basepath);_,_,mode=ctr_update_metadata(upath)
+            base_keys=self.ctr_key_dialog(basepath,base_mode,'본편')
+            if base_keys is None:return
+            keys=self.ctr_key_dialog(upath,mode,'업데이트')
+            if keys is None:return
+        except Exception as e:return self.error(e)
         self.tab='original'
-        self.run(lambda s:s.apply_ctr_update(id,base,update,keys),'3DS 업데이트 적용 중…')
+        self.run(lambda s:s.apply_ctr_update(id,base,update,keys if mode!='plain' else None,base_keys),'3DS 업데이트 적용 중…')
+    def ctr_key_dialog(self,path,mode,kind):
+        if mode=='plain':return {}
+        d,f=form_dialog(self,kind+' 복호화');d.resize(610,330)
+        note=QLabel(path.name+'\n본인이 보유한 키만 입력하세요. 이번 작업에만 사용하며 저장하지 않습니다.');note.setWordWrap(True);f.addRow(note)
+        fields={}
+        for key,label in [('title','Title Key'),('common','Common Normal Key (대체)'),('primary','NCCH Primary Normal Key'),('secondary','NCCH Secondary Normal Key')]:
+            if mode!='cia' and key in ('title','common'):continue
+            field=QLineEdit();field.setEchoMode(QLineEdit.EchoMode.Password);field.setPlaceholderText('필요한 경우 · 32자리 16진수');fields[key]=field;f.addRow(label,field)
+        extra=QLineEdit();extra.setEchoMode(QLineEdit.EchoMode.Password);extra.setPlaceholderText('선택 · 콘텐츠별 Normal Key JSON');f.addRow('콘텐츠별 키',extra)
+        hint=QLabel('별도 콘텐츠 키가 있으면 인덱스별 primary/secondary 키를 JSON으로 입력할 수 있습니다.');hint.setWordWrap(True);f.addRow(hint)
+        if d.exec()!=QDialog.DialogCode.Accepted:return None
+        keys={k:w.text().strip() for k,w in fields.items() if w.text().strip()};raw=extra.text()
+        for w in fields.values():w.clear()
+        extra.clear()
+        for k,v in keys.items():ctr_key(v,k)
+        if raw:
+            try:parts=json.loads(raw)
+            except Exception:raise ValueError('콘텐츠별 키 JSON 형식 오류')
+            if not isinstance(parts,dict):raise ValueError('콘텐츠별 키 형식 오류')
+            for i,p in parts.items():
+                if not i.isdecimal() or not isinstance(p,dict) or not set(p)<={'primary','secondary'}:raise ValueError('콘텐츠별 키 형식 오류')
+                for k,v in p.items():ctr_key(v,k)
+            keys['parts']=parts
+        if mode=='cia' and not (keys.get('title') or keys.get('common')):raise ValueError('Title Key 또는 Common Normal Key가 필요합니다.')
+        if mode=='ncch' and not (keys.get('primary') or keys.get('parts')):raise ValueError('NCCH Primary Normal Key가 필요합니다.')
+        return keys
+    def decrypt_dlc(self,id,b):
+        path=self.store.bundle_files(b)[0]
+        try:
+            _,_,mode=ctr_cia_metadata(path,dlc=True)
+            if mode=='plain':return QMessageBox.information(self,'DLC','이미 복호화된 DLC입니다.')
+            keys=self.ctr_key_dialog(path,mode,'DLC')
+            if keys is None:return
+        except Exception as e:return self.error(e)
+        self.tab='dlc';self.run(lambda s:s.decrypt_dlc(id,b['id'],keys),'DLC 복호화 및 검증 중…')
     def patch_3ds(self,id):
         sources=[p for b in self.store.patch_sources(id) for p in self.store.bundle_files(b) if p.suffix.lower() in CTR_SOURCE_SUFFIXES]
         bundles=[b for b in self.store.active_patches(id) if self.store.status(b)==2 and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in self.store.bundle_files(b))]
@@ -427,7 +454,7 @@ class Main(QMainWindow):
         for p in sources:a.addItem(p.name,str(p))
         for bundle in bundles:
             paths=self.store.bundle_files(bundle);b.addItem(paths[0].name if len(paths)==1 else f'{len(paths)}개 파일 · {paths[0].name}',bundle['id'])
-        f.addRow('원본 (복호화)',a);f.addRow('패치 묶음',b);f.addRow('결과 형식',fmt)
+        f.addRow('원본',a);f.addRow('패치 묶음',b);f.addRow('결과 형식',fmt)
         note=QLabel('RomFS/ExeFS 파일을 병합해 재구성합니다. 원본은 유지됩니다. 수정된 CIA는 정식 서명된 설치 파일이 아니며 실기 호환성은 보장하지 않습니다.');note.setWordWrap(True);f.addRow(note)
         source_fields={};result_fields={}
         for key in HASH_LENGTHS:
@@ -448,14 +475,18 @@ class Main(QMainWindow):
             field=QLineEdit();field.setPlaceholderText(f'선택 · {length}자리 16진수');result_fields[key]=field;f.addRow('결과 '+key.upper(),field)
         if d.exec()!=QDialog.DialogCode.Accepted:return
         src=Path(a.currentData());bid=b.currentData();kind=fmt.currentText()
-        try:expected=expected_hashes({key:field.text() for key,field in result_fields.items()})
+        try:
+            expected=expected_hashes({key:field.text() for key,field in result_fields.items()})
+            keys=self.ctr_key_dialog(src,ctr_base_mode(src),'본편')
+            if keys is None:return
         except ValueError as e:return self.error(e)
         def task(s):
             bundle=next((x for x in s.active_patches(id) if x['id']==bid),None)
             if bundle is None or s.status(bundle)!=2:raise ValueError('패치 묶음이 변경되었거나 누락되었습니다.')
             with tempfile.TemporaryDirectory(prefix='GameArchiveOutput-') as t:
                 out=Path(t)/('output.'+kind)
-                ctr_rebuild(src,s.bundle_files(bundle),s.bundle_root(bundle),out,expected,kind)
+                with ctr_prepared_base(src,keys,Path(t),getattr(s,'progress',None),kind=='cia') as prepared:
+                    ctr_rebuild(prepared,s.bundle_files(bundle),s.bundle_root(bundle),out,expected,kind)
                 s.import_bundle(id,'korean',[out])
         self.tab='korean';self.run(task)
     def patch(self,id):

@@ -4,6 +4,7 @@ Windows용 개인 게임 시리즈·수집·파일 관리 프로그램. 게임�
 
 ## 다운로드 및 개발 상태
 - [최신 릴리스](https://github.com/Propeex/Game-Archive/releases/latest) — Windows ZIP 다운로드.
+- v0.8.0: 암호화 본편, 다중 콘텐츠 CIA, DLC 탭 및 별도 복호화 작업용 사본.
 - v0.7.1: 암호화된 업데이트 CIA 등록 및 사용자 소유 AES 키를 통한 로컬 복호화.
 - v0.7.0: 3DS 업데이트 적용판 생성 및 우선 한글패치, Dolphin LZMA 압축 해제 수정.
 - v0.6.3: RVZ 변환 실시간 단계별 진행률·속도·예상 잔여 시간.
