@@ -170,3 +170,6 @@
 ## v0.9.9
 - 휴지통 창에 '휴지통 비우기' 추가. 확인 후 게임 파일 및 BIOS 휴지통의 파일과 삭제된 번들 기록만 영구 삭제. 현재 Library/BIOS 및 별도 '_보관된_삭제파일'은 유지. 링크/접합점 보호, 활성 ID 충돌 시 중단, 일부 삭제 실패 시 남은 기록 보존. 작업은 백그라운드 Job에서 실행.
 - v0.9.8의 ROM 면제 파란색 표시 유지 (추천 별과 상태 아이콘 유지).
+
+- v0.9.8 배포 완료: https://github.com/Propeex/Game-Archive/actions/runs/46734464194
+- v0.9.9 배포 완료: bc13cf392cf26f386c937e740198671fb02464dd. Windows CI 58개 통과, ZIP/체크섬 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46734751056) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.9).
