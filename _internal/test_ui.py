@@ -11,7 +11,10 @@ class UITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QApplication.instance() or QApplication([]);cls.app.setStyle('Fusion');cls.app.setStyleSheet(STYLE)
     def setUp(self):self.t=tempfile.TemporaryDirectory();from pathlib import Path;p=Path(self.t.name);self.w=Main(p/'app',p/'data');self.s=self.w.store
-    def tearDown(self):self.w.close();self.w.deleteLater();self.app.processEvents();self.t.cleanup()
+    def tearDown(self):
+        from PySide6.QtCore import QCoreApplication,QEvent
+        self.w.lastsig=();self.w.timer.stop();self.w.close();self.w.deleteLater()
+        QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete);self.app.processEvents();self.t.cleanup()
     def test_alias_tree(self):
         series=self.s.create('series','시리즈');a=self.s.create('game','원작 1',series,1986,'NES');b=self.s.create('game','원작 2',series,1987,'NES');c=self.s.create('version','합본',a,1993,'SNES');self.s.link(b,c);self.w.refresh(c)
         it=QTreeWidgetItemIterator(self.w.tree);parents=[]
@@ -52,18 +55,23 @@ class UITests(unittest.TestCase):
             if job:job.wait(5000)
             self.app.processEvents()
     def test_boot9_prompt_only_when_missing(self):
-        from unittest.mock import patch
+        # Test dialog routing without replacing methods on a live Qt QObject.
+        from unittest.mock import patch,Mock
+        from types import SimpleNamespace
         from pathlib import Path
         path=Path(self.t.name)/'boot9.bin'
-        with patch('app.ctr_local_material',return_value=None),patch.object(self.w,'boot9_guide',return_value=path) as guide,patch('app.ctr_local_engine'):
-            self.assertEqual(self.w.ctr_key_dialog(Path('test.cia'),'plain','본편'),{})
-            guide.assert_not_called()
-            self.assertEqual(self.w.ctr_key_dialog(Path('test.cia'),'cia','본편'),{'boot9':str(path)})
-            guide.assert_called_once()
-        with patch('app.ctr_local_material',return_value=path),patch.object(self.w,'boot9_guide') as guide,patch('app.ctr_local_engine'):
-            self.assertEqual(self.w.ctr_key_dialog(Path('test.cia'),'cia','본편'),{'boot9':str(path)})
-            guide.assert_not_called()
-        with patch('app.ctr_local_material',return_value=None),patch.object(self.w,'boot9_guide',return_value=None),patch('app.ctr_local_engine') as engine:
-            self.assertIsNone(self.w.ctr_key_dialog(Path('test.cia'),'cia','본편'))
+        owner=SimpleNamespace(store=SimpleNamespace(data=self.s.data),boot9_guide=Mock(return_value=path))
+        with patch('app.ctr_local_material',return_value=None),patch('app.ctr_local_engine'):
+            self.assertEqual(Main.ctr_key_dialog(owner,Path('test.cia'),'plain','본편'),{})
+            owner.boot9_guide.assert_not_called()
+            self.assertEqual(Main.ctr_key_dialog(owner,Path('test.cia'),'cia','본편'),{'boot9':str(path)})
+            owner.boot9_guide.assert_called_once()
+        owner.boot9_guide.reset_mock()
+        with patch('app.ctr_local_material',return_value=path),patch('app.ctr_local_engine'):
+            self.assertEqual(Main.ctr_key_dialog(owner,Path('test.cia'),'cia','본편'),{'boot9':str(path)})
+            owner.boot9_guide.assert_not_called()
+        owner.boot9_guide.return_value=None
+        with patch('app.ctr_local_material',return_value=None),patch('app.ctr_local_engine') as engine:
+            self.assertIsNone(Main.ctr_key_dialog(owner,Path('test.cia'),'cia','본편'))
             engine.assert_not_called()
 if __name__=='__main__':unittest.main()

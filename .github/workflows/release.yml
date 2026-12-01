@@ -2,7 +2,7 @@ name: Windows release
 on:
   push:
     branches: [main]
-    paths: [version.txt, .github/workflows/release.yml, tools/embed_xdelta.py, tools/embed_3ds.py, _internal/test_core.py]
+    paths: [version.txt, .github/workflows/release.yml, tools/embed_xdelta.py, tools/embed_3ds.py, _internal/test_core.py, _internal/test_ui.py]
   workflow_dispatch:
 permissions:
   contents: write
@@ -42,7 +42,7 @@ jobs:
           Push-Location _internal
           python -c "from PySide6.QtWidgets import QApplication; import app"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest -v test_core test_updater test_ui
+          python -X faulthandler -m unittest -v test_core test_updater test_ui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
       - name: Build Windows GUI launcher
