@@ -408,7 +408,7 @@ class Store(Archive):
         if warnings: raise ValueError('연결 파일 누락: '+'; '.join(warnings[:5]))
         if role in ('original','korean') and pinfo.get('ext') and not any(p.suffix.lower().lstrip('.') in pinfo['ext']+['zip','7z','rar'] for p in plan):raise ValueError('해당 기종의 알려진 게임 파일 형식이 아닙니다.')
         if role=='original' and region not in ('일본','북미','유럽','세계','한국'):raise ValueError('지역을 선택하세요.')
-        rvz={k:rvz_header(src) for k,src in plan.items() if code=='WII' and role in ('original','korean') and src.suffix.lower()=='.rvz'}
+        rvz={k:rvz_header(src,code) for k,src in plan.items() if code in ('WII','GC') and role in ('original','korean') and src.suffix.lower()=='.rvz'}
         hashes=sorted(digest(src,progress=progress,stage=f'원본 SHA-256 검사 ({i}/{len(plan)}) · {src.name}') for i,src in enumerate(plan.values(),1))
         for b in self.bundles(id,role):
             stored=self.db.execute('SELECT hashes FROM source_hashes WHERE bundle=?',(b['id'],)).fetchone()
@@ -953,7 +953,7 @@ DOLPHIN_URL='https://dl.dolphin-emu.org/releases/2512/dolphin-2512-x64.7z'
 DOLPHIN_SHA256='315a78b30fd9723923634efd426b0ad68d4ec61a4ad579847507f91e2fa12f91'
 DOLPHIN_LIMIT=64*1024**2
 
-def rvz_header(src):
+def rvz_header(src,platform=None):
     src=Path(src)
     with src.open('rb') as f:
         h=f.read(0x48)
@@ -964,8 +964,10 @@ def rvz_header(src):
     size=int.from_bytes(h[0x24:0x2c],'big')
     if int.from_bytes(h[0x2c:0x34],'big')!=src.stat().st_size or len(h2)!=n or hashlib.sha1(h2).digest()!=h[0x10:0x24]:raise ValueError('손상된 RVZ 파일입니다.')
     disc=h2[0x10:0x90]
-    if disc[0x18:0x1c]!=b'\x5d\x1c\x9e\xa3':raise ValueError('Wii 디스크 RVZ만 자동 변환합니다.')
-    if not 0x80<=size<=16*1024**3:raise ValueError('지원하지 않는 Wii ISO 크기')
+    wii=disc[0x18:0x1c]==b'\x5d\x1c\x9e\xa3'
+    gc=disc[0x1c:0x20]==b'\xc2\x33\x9f\x3d'
+    if not (wii or gc) or (platform=='WII' and not wii) or (platform=='GC' and not gc):raise ValueError('RVZ 디스크 기종이 선택한 기종과 일치하지 않습니다.')
+    if not 0x80<=size<=16*1024**3:raise ValueError('지원하지 않는 ISO 크기')
     return size,disc
 
 @contextmanager
@@ -1153,6 +1155,16 @@ def ctr_key(value,label):
 
 def ctr_title_key(path,title,keys):
     from Crypto.Cipher import AES
+    if 'boot9' in keys:
+        engine=ctr_local_engine(keys)
+        h=ctr_read(path,0,0x2020);off=ctr_align(ctr_align(0x2020)+ctr_u(h,8));n=ctr_u(h,12)
+        if not 0x2ac<=n<=1024*1024:raise ValueError('지원하지 않는 CIA 티켓')
+        ticket=ctr_read(path,off,n)
+        if ctr_u(ticket,0x1dc,8,'big')!=title:raise ValueError('CIA 티켓 Title ID 불일치')
+        try:
+            from pyctr.crypto import Keyslot
+            engine.load_from_ticket(ticket);return engine.key_normal[Keyslot.DecryptedTitlekey]
+        except Exception:raise ValueError('로컬 복호화 자료로 CIA 티켓을 처리할 수 없습니다.') from None
     if keys.get('title'):return ctr_key(keys['title'],'Title Key')
     common=ctr_key(keys.get('common'),'Common Normal Key')
     h=ctr_read(path,0,0x2020);off=ctr_align(ctr_align(0x2020)+ctr_u(h,8));n=ctr_u(h,12)
@@ -1191,6 +1203,7 @@ def ctr_range_hash(path,offset,n):
 def ctr_decrypt_ncch(path,off,n,keys):
     h,length=ctr_ncch_header(path,off,n,plaintext=False)
     if h[0x18f]&4:return
+    if 'boot9' in keys:keys=ctr_local_ncch_keys(path,off,keys)
     primary=ctr_key(keys.get('primary'),'NCCH Primary Normal Key')
     secondary=ctr_key(keys.get('secondary'),'NCCH Secondary Normal Key') if h[0x18b] or h[0x18f]&0x20 else primary
     if h[0x18f]&1:secondary=primary
@@ -1309,3 +1322,155 @@ def ctr_prepared_base(source,keys,work,progress=None,all_parts=False):
             ctr_decrypt_ncch(dest,*specs[i],ctr_partition_keys(keys,i))
         yield dest
     finally:dest.unlink(missing_ok=True)
+
+
+# Local automatic key handling: only files already supplied by the user.
+# PyCTR is the PC-side crypto library; GodMode9 is not a Windows executable.
+def ctr_local_material(data):
+    from pyctr.util import config_dirs
+    dirs=[Path(data)/'3DSKeys',*map(Path,config_dirs)]
+    for folder in dirs:
+        for name in ('boot9.bin','boot9_prot.bin'):
+            p=folder/name
+            if p.is_file():return p
+    return None
+
+def ctr_local_engine(keys):
+    import logging
+    from pyctr.crypto import CryptoEngine
+    # PyCTR debug messages can contain secrets. Never emit them.
+    logging.getLogger('pyctr').disabled=True
+    for name in ('pyctr.crypto.engine','pyctr.type.ncch','pyctr.crypto.seeddb'):
+        logging.getLogger(name).disabled=True
+    try:
+        boot=Path(keys['boot9'])
+        if not boot.is_file():raise ValueError()
+        return CryptoEngine(boot9=str(boot))
+    except Exception:raise ValueError('로컬 boot9 자료를 읽을 수 없습니다. 올바른 본인 소유 파일이 필요합니다.') from None
+
+def ctr_local_ncch_keys(path,off,keys):
+    from pyctr.type.ncch import NCCHReader
+    from pyctr.crypto import Keyslot
+    engine=ctr_local_engine(keys)
+    try:
+        seedpath=Path(keys['boot9']).with_name('seeddb.bin')
+        if seedpath.is_file():
+            from pyctr.crypto.seeddb import load_seeddb
+            with seedpath.open('rb') as seed:load_seeddb(seed)
+        with Path(path).open('rb') as f:
+            f.seek(off)
+            with NCCHReader(f,closefd=False,crypto=engine,load_sections=False) as reader:
+                return {'primary':engine.key_normal[reader.main_keyslot],'secondary':engine.key_normal[Keyslot.NCCHExtraKey]}
+    except Exception:raise ValueError('로컬 boot9/seeddb 자료로 NCCH를 복호화할 수 없습니다.') from None
+
+def ctr_manual_files(root):
+    root=Path(root);result={}
+    if not root.is_dir() or root.is_symlink():raise ValueError('작업 폴더가 누락되었습니다.')
+    for parent,dirs,files in os.walk(root,followlinks=False):
+        for name in dirs+files:
+            p=Path(parent)/name
+            if p.is_symlink() or not inside(p,root) or getattr(p.lstat(),'st_file_attributes',0)&0x400:raise ValueError('작업 폴더에 링크 또는 외부 경로가 있습니다.')
+            ctr_patch_path(p.relative_to(root).as_posix())
+        for name in files:
+            p=Path(parent)/name
+            if not p.is_file():raise ValueError('일반 파일만 지원합니다.')
+            result[p.relative_to(root).as_posix()]=digest(p)
+    return result
+
+def ctr_manual_extract(source,work,progress=None):
+    source=Path(source);work=Path(work);private=work/'private';edit=work/'CIA_Unpacked'
+    private.mkdir();edit.mkdir()
+    specs,version=ctr_cia_parts(source)
+    if len(specs)>64:raise ValueError('CIA 콘텐츠 수 제한 초과')
+    parts={};ids={}
+    for idx,(off,n,cid) in specs.items():
+        report_progress(progress,f'CIA 콘텐츠 분해 ({idx})')
+        p=private/f'part{idx}.bin';ctr_copy_range(source,p,off,n)
+        _,actual=ctr_ncch_header(p)
+        if actual!=n:
+            with p.open('r+b') as f:f.truncate(actual)
+        parts[idx]=p;ids[idx]=cid
+    h,_=ctr_ncch_header(parts[0]);title=ctr_u(h,0x118,8)
+    sections={'--header':private/'HeaderNCCH0.bin'}
+    for flag,name,field in [('--exh','DecryptedExHeader.bin',0x180),('--logo','LogoLZ.bin',0x19c),('--plain','PlainRGN.bin',0x194),('--exefs','DecryptedExeFS.bin',0x1a4),('--romfs','DecryptedRomFS.bin',0x1b4)]:
+        if ctr_u(h,field):sections[flag]=private/name
+    if '--exh' not in sections or '--exefs' not in sections:raise ValueError('실행 영역이 없는 본편 CIA')
+    with ctr_tools() as engines:
+        tool=engines['3dstool'];args=[a for flag,p in sections.items() for a in (flag,p.name)]
+        ctr_run(tool,['-xvtf','cxi',parts[0].name,*args],private,sections.values())
+        entries=ctr_exefs_entries(sections['--exefs'])
+        exh=sections['--exh'].read_bytes()
+        if len(exh)!=0x800:raise ValueError('지원하지 않는 ExHeader')
+        exedir=edit/'ExtractedExeFS';exedir.mkdir()
+        report_progress(progress,'ExeFS 분해 중')
+        names={b'.code':'code.bin',b'banner':'banner.bin',b'icon':'icon.bin',b'logo':'logo.darc.lz'}
+        mapping={k:names.get(k,k.decode('ascii')+'.bin') for k in entries}
+        for k,name in mapping.items():
+            data=entries[k]
+            if k==b'.code' and exh[0xd]&1:
+                from pyctr.type.exefs import decompress_code
+                data=decompress_code(data)
+                if data==entries[k]:raise ValueError('압축된 code.bin을 풀지 못했습니다.')
+            (exedir/name).write_bytes(data)
+        if '--romfs' in sections:
+            rd=edit/'ExtractedRomFS';rd.mkdir();report_progress(progress,'RomFS 분해 중')
+            ctr_run(tool,['-xvtf','romfs',sections['--romfs'].name,'--romfs-dir',str(rd)],private,[rd])
+        for flag in ('--header','--exh','--logo','--plain'):
+            if flag in sections:shutil.copy2(sections[flag],edit/sections[flag].name)
+    initial=ctr_manual_files(edit)
+    return {'edit':edit,'private':private,'parts':parts,'ids':ids,'version':version,'title':title,'sections':sections,'mapping':mapping,'initial':initial}
+
+def ctr_manual_rebuild(session,out,expected='',progress=None):
+    edit=session['edit'];private=session['private'];out=Path(out)
+    if out.exists():raise FileExistsError(str(out))
+    current=ctr_manual_files(edit);initial=session['initial']
+    for name in set(initial)|set(current):
+        if initial.get(name)!=current.get(name) and not (name=='DecryptedExHeader.bin' or name.startswith(('ExtractedRomFS/','ExtractedExeFS/'))):raise ValueError('수정할 수 없는 파일: '+name)
+    if current==initial:raise ValueError('수정된 파일이 없습니다. 패치 후 다시 확인하세요.')
+    with tempfile.TemporaryDirectory(prefix='rebuild-',dir=private) as tmp,ctr_tools() as engines:
+        w=Path(tmp);tool=engines['3dstool'];sections={}
+        for flag,p in session['sections'].items():
+            target=w/p.name;shutil.copy2(p,target);sections[flag]=target
+        exedir=edit/'ExtractedExeFS';mapping=session['mapping']
+        actual={p.relative_to(exedir).as_posix() for p in regular_files(exedir)}
+        if actual!=set(mapping.values()):raise ValueError('ExeFS 파일명/목록은 유지해야 합니다. 파일 내용만 교체하세요.')
+        entries={k:(exedir/name).read_bytes() for k,name in mapping.items()}
+        if any(not data for data in entries.values()):raise ValueError('빈 ExeFS 파일은 지원하지 않습니다.')
+        exh=bytearray((edit/'DecryptedExHeader.bin').read_bytes());original=sections['--exh'].read_bytes()
+        if len(exh)!=0x800 or exh[0x200:0x208]!=original[0x200:0x208]:raise ValueError('ExHeader 크기 또는 Program ID 불일치')
+        if b'.code' in entries:exh[0xd]&=0xfe
+        (sections['--exh']).write_bytes(exh);ctr_write_exefs(sections['--exefs'],entries)
+        if '--romfs' in sections:
+            rd=edit/'ExtractedRomFS'
+            if not rd.is_dir():raise ValueError('ExtractedRomFS 폴더가 누락되었습니다.')
+            sections['--romfs'].unlink();report_progress(progress,'RomFS 재조립 중')
+            ctr_run(tool,['-cvtf','romfs',sections['--romfs'].name,'--romfs-dir',str(rd)],w,[sections['--romfs']])
+        elif (edit/'ExtractedRomFS').exists():raise ValueError('원본에 없는 RomFS 영역은 추가할 수 없습니다.')
+        rebuilt=w/'main.cxi';args=[a for flag,p in sections.items() for a in (flag,p.name)]
+        report_progress(progress,'NCCH 재조립 및 검증 중')
+        ctr_run(tool,['-cvtf','cxi',rebuilt.name,*args,'--not-encrypt'],w,[rebuilt])
+        h,_=ctr_ncch_header(rebuilt)
+        if ctr_u(h,0x118,8)!=session['title']:raise ValueError('재조립 Title ID 불일치')
+        for flag in ('--exh','--exefs','--romfs'):
+            if flag not in sections:continue
+            verify=w/('verify_'+sections[flag].name)
+            ctr_run(tool,['-xvtf','cxi',rebuilt.name,flag,verify.name],w,[verify])
+            if digest(verify)!=digest(sections[flag]):raise ValueError('재조립 영역 불일치: '+flag)
+            if flag=='--romfs':
+                check=w/'verify_romfs';check.mkdir()
+                ctr_run(tool,['-xvtf','romfs',verify.name,'--romfs-dir',check.name],w,[check])
+                if ctr_manual_files(check)!=ctr_manual_files(edit/'ExtractedRomFS'):raise ValueError('재조립 RomFS 검증 실패')
+        parts=dict(session['parts']);parts[0]=rebuilt;version=session['version'];result=w/'result.cia'
+        cmd=['-f','cia','-target','t','-ignoresign','-o',result.name,'-major',str(version>>10),'-minor',str((version>>4)&63),'-micro',str(version&15)]
+        for i,p in sorted(parts.items()):cmd+=['-content',f'{p}:{i}:0x{session["ids"][i]:08x}']
+        report_progress(progress,'CIA 재조립 중')
+        ctr_run(engines['makerom'],cmd,w,[result])
+        actual,v=ctr_cia_parts(result)
+        if set(actual)!=set(parts) or v!=version:raise ValueError('CIA 콘텐츠 또는 버전 불일치')
+        for i,(off,n,cid) in actual.items():
+            if n!=parts[i].stat().st_size or ctr_range_hash(result,off,n).hex()!=digest(parts[i]):raise ValueError('CIA 콘텐츠 검증 실패')
+        hashes=file_hashes(result);check_hashes(hashes,expected_hashes(expected))
+        try:
+            with result.open('rb') as src,out.open('xb') as dst:shutil.copyfileobj(src,dst,4*1024*1024)
+        except Exception:out.unlink(missing_ok=True);raise
+        return hashes

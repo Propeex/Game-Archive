@@ -1,7 +1,7 @@
 import sys, os, json, tempfile
 from pathlib import Path
 from PySide6.QtCore import Qt,QMimeData,QUrl,QTimer,QThread,Signal,QStringListModel
-from PySide6.QtGui import QDrag,QColor,QIcon,QIntValidator
+from PySide6.QtGui import QDrag,QColor,QIcon,QIntValidator,QDesktopServices
 from PySide6.QtWidgets import *
 from core import *
 import updater
@@ -109,10 +109,10 @@ class Tree(QTreeWidget):
 
 class Job(QThread):
     success=Signal();failed=Signal(str);progress=Signal(str,object,object)
-    def __init__(self,root,data,fn):super().__init__();self.root=root;self.data=data;self.fn=fn
+    def __init__(self,root,data,fn):super().__init__();self.root=root;self.data=data;self.fn=fn;self.ok=False
     def run(self):
         s=None
-        try:s=Store(self.root,self.data);s.progress=self.progress.emit;self.fn(s);self.success.emit()
+        try:s=Store(self.root,self.data);s.progress=self.progress.emit;self.fn(s);self.ok=True;self.success.emit()
         except Exception as e:self.failed.emit(str(e))
         finally:
             if s:s.db.close()
@@ -323,7 +323,7 @@ class Main(QMainWindow):
             remove_tab.setEnabled(role in ('patch','korean','aux','update','dlc'))
         tabs.setCurrentIndex(roles.index(self.tab) if self.tab in roles else 0);tabs.currentChanged.connect(tab_changed);tab_changed(tabs.currentIndex())
         if code=='3DS' and self.store.patch_sources(id,False) and any(self.store.status(b)==2 for b in self.store.bundles(id,'update')):self.body.addWidget(button('업데이트 적용판 생성',lambda:self.apply_update_rom(id)))
-        if self.store.state(id)['patch_ready']:self.body.addWidget(button('한글판 생성',lambda:self.patch(id)))
+        if self.store.state(id)['patch_ready'] or (code=='3DS' and not self.store.state(id)['archive_only'] and any(p.suffix.lower()=='.cia' for b in self.store.patch_sources(id) for p in self.store.bundle_files(b))):self.body.addWidget(button('한글판 생성',lambda:self.patch(id)))
     def add_tab(self,id):
         r=self.store.get(id);available=[v for k,v in ROLES.items() if k!='original' and k not in self.store.roles(id) and (r['rom_required'] or k=='aux') and (k not in ('update','dlc') or r['platform']=='3DS')]
         if not available:return
@@ -384,7 +384,7 @@ class Main(QMainWindow):
         if role=='aux':
             memo,ok=QInputDialog.getText(self,'파일 메모','구동 관련 파일 메모 (선택)')
             if not ok:return
-        self.tab=role;self.run(lambda s:s.import_bundle(id,role,paths,region,memo), 'Wii RVZ 확인 및 ISO 변환 중…' if self.store.get(id)['platform']=='WII' and role in ('original','korean') else '파일 처리 중…')
+        self.tab=role;self.run(lambda s:s.import_bundle(id,role,paths,region,memo), 'GC/Wii RVZ 확인 및 ISO 변환 중…' if self.store.get(id)['platform'] in ('WII','GC') and role in ('original','korean') else '파일 처리 중…')
     def apply_update_rom(self,id):
         bases=self.store.patch_sources(id,False);updates=[b for b in self.store.bundles(id,'update') if self.store.status(b)==2]
         if not bases or not updates:return
@@ -413,29 +413,17 @@ class Main(QMainWindow):
         self.run(lambda s:s.apply_ctr_update(id,base,update,keys if mode!='plain' else None,base_keys),'3DS 업데이트 적용 중…')
     def ctr_key_dialog(self,path,mode,kind):
         if mode=='plain':return {}
-        d,f=form_dialog(self,kind+' 복호화');d.resize(610,330)
-        note=QLabel(path.name+'\n본인이 보유한 키만 입력하세요. 이번 작업에만 사용하며 저장하지 않습니다.');note.setWordWrap(True);f.addRow(note)
-        fields={}
-        for key,label in [('title','Title Key'),('common','Common Normal Key (대체)'),('primary','NCCH Primary Normal Key'),('secondary','NCCH Secondary Normal Key')]:
-            if mode!='cia' and key in ('title','common'):continue
-            field=QLineEdit();field.setEchoMode(QLineEdit.EchoMode.Password);field.setPlaceholderText('필요한 경우 · 32자리 16진수');fields[key]=field;f.addRow(label,field)
-        extra=QLineEdit();extra.setEchoMode(QLineEdit.EchoMode.Password);extra.setPlaceholderText('선택 · 콘텐츠별 Normal Key JSON');f.addRow('콘텐츠별 키',extra)
-        hint=QLabel('별도 콘텐츠 키가 있으면 인덱스별 primary/secondary 키를 JSON으로 입력할 수 있습니다.');hint.setWordWrap(True);f.addRow(hint)
-        if d.exec()!=QDialog.DialogCode.Accepted:return None
-        keys={k:w.text().strip() for k,w in fields.items() if w.text().strip()};raw=extra.text()
-        for w in fields.values():w.clear()
-        extra.clear()
-        for k,v in keys.items():ctr_key(v,k)
-        if raw:
-            try:parts=json.loads(raw)
-            except Exception:raise ValueError('콘텐츠별 키 JSON 형식 오류')
-            if not isinstance(parts,dict):raise ValueError('콘텐츠별 키 형식 오류')
-            for i,p in parts.items():
-                if not i.isdecimal() or not isinstance(p,dict) or not set(p)<={'primary','secondary'}:raise ValueError('콘텐츠별 키 형식 오류')
-                for k,v in p.items():ctr_key(v,k)
-            keys['parts']=parts
-        if mode=='cia' and not (keys.get('title') or keys.get('common')):raise ValueError('Title Key 또는 Common Normal Key가 필요합니다.')
-        if mode=='ncch' and not (keys.get('primary') or keys.get('parts')):raise ValueError('NCCH Primary Normal Key가 필요합니다.')
+        try:
+            from pyctr.util import config_dirs
+            material=ctr_local_material(self.store.data)
+        except ImportError:raise ValueError('복호화 모듈이 누락되었습니다. 프로그램을 재시작하세요.')
+        if material is None:
+            QMessageBox.information(self,'PC 복호화 자료', '암호화된 CIA/NCCH를 PC에서 처리하려면 본인 소유의 boot9.bin 또는 boot9_prot.bin이 필요합니다. 이미 PC에 있는 파일을 선택하세요. 키를 직접 입력하거나 SD 카드를 연결할 필요는 없습니다.')
+            chosen,_=QFileDialog.getOpenFileName(self,'로컬 복호화 자료 선택','','Boot ROM (boot9.bin boot9_prot.bin);;모든 파일 (*)')
+            if not chosen:return None
+            material=Path(chosen)
+        keys={'boot9':str(material)}
+        ctr_local_engine(keys)
         return keys
     def decrypt_dlc(self,id,b):
         path=self.store.bundle_files(b)[0]
@@ -449,7 +437,8 @@ class Main(QMainWindow):
     def patch_3ds(self,id):
         sources=[p for b in self.store.patch_sources(id) for p in self.store.bundle_files(b) if p.suffix.lower() in CTR_SOURCE_SUFFIXES]
         bundles=[b for b in self.store.active_patches(id) if self.store.status(b)==2 and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in self.store.bundle_files(b))]
-        if not sources or not bundles:return self.error('복호화된 3DS/CCI/CXI/CIA 원본과 RomFS/ExeFS 패치 ZIP 또는 폴더가 필요합니다.')
+        if not sources:return self.error('3DS 원본 파일이 필요합니다.')
+        if not bundles and not any(p.suffix.lower()=='.cia' for p in sources):return self.error('자동 적용 가능한 패치가 필요합니다.')
         d,f=form_dialog(self,'3DS 한글판 생성');d.resize(700,480);a=QComboBox();b=QComboBox();fmt=QComboBox()
         for p in sources:a.addItem(p.name,str(p))
         for bundle in bundles:
@@ -473,8 +462,20 @@ class Main(QMainWindow):
         a.currentIndexChanged.connect(refresh);refresh()
         for key,length in HASH_LENGTHS.items():
             field=QLineEdit();field.setPlaceholderText(f'선택 · {length}자리 16진수');result_fields[key]=field;f.addRow('결과 '+key.upper(),field)
+        manual={'selected':False}
+        bb=d.findChild(QDialogButtonBox);split=bb.addButton('CIA 분해',QDialogButtonBox.ButtonRole.ActionRole)
+        def options():
+            split.setEnabled(Path(a.currentData()).suffix.lower()=='.cia')
+            bb.button(QDialogButtonBox.StandardButton.Ok).setEnabled(bool(bundles))
+        def choose_manual():
+            manual['selected']=True;d.accept()
+        split.clicked.connect(choose_manual);a.currentIndexChanged.connect(options);options()
         if d.exec()!=QDialog.DialogCode.Accepted:return
         src=Path(a.currentData());bid=b.currentData();kind=fmt.currentText()
+        if manual['selected']:
+            try:expected=expected_hashes({key:field.text() for key,field in result_fields.items()})
+            except ValueError as e:return self.error(e)
+            return self.manual_cia(id,src,expected)
         try:
             expected=expected_hashes({key:field.text() for key,field in result_fields.items()})
             keys=self.ctr_key_dialog(src,ctr_base_mode(src),'본편')
@@ -489,8 +490,41 @@ class Main(QMainWindow):
                     ctr_rebuild(prepared,s.bundle_files(bundle),s.bundle_root(bundle),out,expected,kind)
                 s.import_bundle(id,'korean',[out])
         self.tab='korean';self.run(task)
+    def manual_cia(self,id,src,expected):
+        try:
+            keys=self.ctr_key_dialog(src,ctr_base_mode(src),'본편')
+            if keys is None:return
+        except Exception as e:return self.error(e)
+        temp=tempfile.TemporaryDirectory(prefix='GameArchiveManualCIA-');work=Path(temp.name);session={}
+        def extract(s):
+            with ctr_prepared_base(src,keys,work,getattr(s,'progress',None),True) as prepared:
+                session.update(ctr_manual_extract(prepared,work,getattr(s,'progress',None)))
+        def extracted(ok):
+            if not ok:temp.cleanup();return
+            edit=session['edit'];dialog=QDialog(self);dialog.setWindowTitle('CIA 수동 한글패치');dialog.resize(560,240);layout=QVBoxLayout(dialog)
+            label=QLabel('분해된 폴더에서 사용자의 한글패치를 완료한 뒤 확인하세요. ExtractedRomFS, ExtractedExeFS, DecryptedExHeader.bin을 수정할 수 있습니다. 원본은 변경하지 않습니다.');label.setWordWrap(True);layout.addWidget(label)
+            field=QLineEdit(str(edit));field.setReadOnly(True);layout.addWidget(field)
+            def open_folder():QDesktopServices.openUrl(QUrl.fromLocalFile(str(edit)))
+            layout.addWidget(button('작업 폴더 열기',open_folder));box=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);box.accepted.connect(dialog.accept);box.rejected.connect(dialog.reject);layout.addWidget(box)
+            open_folder()
+            if dialog.exec()!=QDialog.DialogCode.Accepted:temp.cleanup();return
+            def rebuild(s):
+                out=work/'output.cia'
+                out.unlink(missing_ok=True)
+                ctr_manual_rebuild(session,out,expected,getattr(s,'progress',None));s.import_bundle(id,'korean',[out])
+            def rebuilt(ok):
+                if ok:temp.cleanup()
+                else:extracted(True)
+            self.tab='korean';self.run(rebuild,'CIA 재조립 중…',rebuilt)
+        self.run(extract,'CIA 분해 중…',extracted)
     def patch(self,id):
         if self.store.get(id)['platform']=='3DS':
+            if any(p.suffix.lower()=='.cia' for b in self.store.patch_sources(id) for p in self.store.bundle_files(b)):
+                files=[p for bundle in self.store.active_patches(id) for p in self.store.bundle_files(bundle)]
+                if not files or any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in files):return self.patch_3ds(id)
+                mode=pick(self,'3DS 패치 방식','패치 방식 선택',['CIA 분해 / 내부 파일 교체','IPS/Xdelta (전체 ROM)'])
+                if not mode:return
+                if mode.startswith('CIA'):return self.patch_3ds(id)
             files=[p for bundle in self.store.active_patches(id) for p in self.store.bundle_files(bundle)]
             binary=any(p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in files)
             overlay=any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in files)
@@ -524,7 +558,7 @@ class Main(QMainWindow):
             with tempfile.TemporaryDirectory() as t:
                 out=Path(t)/('output'+src.suffix);patch_file(src,pat,out,expected);s.import_bundle(id,'korean',[out])
         self.tab='korean';self.run(task)
-    def run(self,fn,message='파일 처리 중…'):
+    def run(self,fn,message='파일 처리 중…',on_done=None):
         if self.job:return
         self.centralWidget().setEnabled(False);self.statusBar().clearMessage()
         self.progress_panel=QWidget();layout=QVBoxLayout(self.progress_panel);layout.setContentsMargins(12,5,12,5);layout.setSpacing(4)
@@ -533,7 +567,7 @@ class Main(QMainWindow):
         self.progress_detail=QLabel('작업 준비 중');layout.addWidget(self.progress_detail)
         self.statusBar().addPermanentWidget(self.progress_panel,1)
         self.progress_stage=None;self.progress_started=time.monotonic()
-        j=Job(self.store.root,self.store.data,fn);self.job=j;j.progress.connect(self.show_progress);j.failed.connect(self.job_error);j.success.connect(lambda:self.statusBar().showMessage('완료',5000));j.finished.connect(self.finished);j.start()
+        j=Job(self.store.root,self.store.data,fn);j.on_done=on_done;self.job=j;j.progress.connect(self.show_progress);j.failed.connect(self.job_error);j.success.connect(lambda:self.statusBar().showMessage('완료',5000));j.finished.connect(self.finished);j.start()
     def job_error(self,message):
         self.statusBar().showMessage('작업 실패',5000);self.error(message)
     def show_progress(self,stage,done,total):
@@ -557,7 +591,8 @@ class Main(QMainWindow):
     def finished(self):
         j=self.job;self.job=None
         self.statusBar().removeWidget(self.progress_panel);self.progress_panel.deleteLater()
-        self.centralWidget().setEnabled(True);self.refresh(self.selected);j.deleteLater()
+        self.centralWidget().setEnabled(True);self.refresh(self.selected);callback=j.on_done;ok=j.ok;j.deleteLater()
+        if callback:callback(ok)
     def signature(self):
         rows=[]
         for b in self.store.bundles():

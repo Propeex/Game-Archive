@@ -189,6 +189,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(set(ctr_cia_parts(cia)[0]),{0})
         out2=w/'repatched.cia';ctr_rebuild(cia,[patch],w,out2,output_kind='cia')
         self.assertEqual(set(ctr_cia_parts(out2)[0]),{0})
+        manual=w/'manual';manual.mkdir();session=ctr_manual_extract(cia,manual)
+        self.assertTrue((session['edit']/'ExtractedExeFS'/'code.bin').is_file())
+        self.assertTrue((session['edit']/'ExtractedRomFS'/'keep.txt').is_file())
+        before=digest(cia);result=w/'manual_result.cia'
+        with self.assertRaises(ValueError):ctr_manual_rebuild(session,result)
+        (session['edit']/'ExtractedRomFS'/'story.txt').write_bytes(b'manual translation')
+        (session['edit']/'ExtractedRomFS'/'keep.txt').unlink()
+        ctr_manual_rebuild(session,result)
+        self.assertEqual(digest(cia),before)
+        verify=w/'manual_verify';verify.mkdir();checked=ctr_manual_extract(result,verify)
+        self.assertEqual((checked['edit']/'ExtractedRomFS'/'story.txt').read_bytes(),b'manual translation')
+        self.assertFalse((checked['edit']/'ExtractedRomFS'/'keep.txt').exists())
         # Actual partial update RomFS, updated executable, original Program ID in ExHeader.
         with ctr_tools() as engines:
             tool=engines['3dstool'];u=w/'update_files';u.mkdir();(u/'story.txt').write_bytes(b'updated story')
@@ -320,8 +332,9 @@ class Tests(unittest.TestCase):
             self.s.import_bundle(w,'korean',[source])
             self.assertEqual(self.s.bundle_files(self.s.bundles(w,'korean')[0])[0].name,'Wii 테스트.iso')
         g=self.s.create('game','GC 테스트',self.series,2004,'GC')
-        self.s.import_bundle(g,'original',[source],'일본')
-        self.assertEqual(self.s.bundle_files(self.s.bundles(g)[0])[0].suffix,'.rvz')
+        with patch('core.rvz_header',return_value=(11,b'')),patch('core.dolphin_tool',side_effect=lambda data,progress=None:no_dolphin()),patch('core.rvz_to_iso',side_effect=convert):
+            self.s.import_bundle(g,'original',[source],'일본')
+            self.assertEqual(self.s.bundle_files(self.s.bundles(g)[0])[0].suffix,'.iso')
     def test_wii_rvz_failure_rollback(self):
         from unittest.mock import patch
         w=self.s.create('game','Wii 테스트',self.series,2007,'WII')
@@ -350,6 +363,13 @@ class Tests(unittest.TestCase):
             self.assertEqual(digest(iso),digest(out))
             self.assertEqual(events[0][1:],(0,len(raw)));self.assertEqual(events[-1][1:],(len(raw),len(raw)))
             self.assertTrue(all(a[1]<=b[1] for a,b in zip(events,events[1:])))
+            gc=self.base/'gc.iso';raw[0x18:0x1c]=bytes(4);raw[0x1c:0x20]=b'\xc2\x33\x9f\x3d';gc.write_bytes(raw);compressed=self.base/'gc.rvz'
+            with tempfile.TemporaryDirectory() as user:
+                p=subprocess.run([str(tool),'convert','-i',str(gc),'-o',str(compressed),'-f','rvz','-b','131072','-c','zstd','-l','5','-u',user],cwd=str(tool.parent),capture_output=True,timeout=300)
+            self.assertEqual(p.returncode,0,(p.stdout+p.stderr).decode(errors='replace'))
+            self.assertEqual(rvz_header(compressed,'GC')[0],len(raw))
+            with self.assertRaises(ValueError):rvz_header(compressed,'WII')
+            restored=self.base/'gc-restored.iso';rvz_to_iso(tool,compressed,restored,rvz_header(compressed,'GC'));self.assertEqual(digest(gc),digest(restored))
     def test_all_bios_required(self):
         from unittest.mock import patch
         p=self.base/'first.bin';p.write_bytes(b'one');q=self.base/'second.bin';q.write_bytes(b'two')

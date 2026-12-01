@@ -483,3 +483,7 @@ https://github.com/miurahr/py7zr
 
 CIA/Ticket/NCCH format: https://3dbrew.org/wiki/CIA ; https://3dbrew.org/wiki/Ticket ; https://3dbrew.org/wiki/NCCH
 AES implementation: https://github.com/Legrandin/pycryptodome
+
+HackingToolkit9DS V12 layout reference: https://github.com/Asia81/HackingToolkit9DS/tree/master/PackEnglishV12
+PyCTR 0.7.1: https://github.com/ihaveamac/pyctr/tree/v0.7.1 (MIT)
+GodMode9: https://github.com/d0k3/GodMode9 (3DS device utility, not bundled)

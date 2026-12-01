@@ -39,3 +39,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.7.1: ctr_update_metadata()는 암호화 CIA 등록 허용. ctr_prepare_update()는 사용자 제공 AES 키로 임시 사본만 복호화하며 CIA TMD 콘텐츠 해시 및 NCCH 영역 해시를 검사. 키를 코드/DB/로그/릴리스에 저장하지 말 것. Setup v3 의존성 설치. 암호화 본편 및 키 자동 도출 미지원.
 
 - v0.8.0: ctr_prepare_cia 및 ctr_prepared_base는 사용자 제공 키로 암호화 본편/다중 CIA/DLC를 처리. 키는 메모리에서만 사용. DLC 별도 탭과 작업용 CIA, 원본에 강제 병합 금지. TMD 해시 재구성은 공식 서명을 보존하지 않는다. 별도 실행 콘텐츠 자동 병합 금지.
+
+- v0.9.0: CIA 수동 분해/재조립은 HackingToolkit9DS V12 구조 호환, 기존 내장 엔진 사용. 임시 작업 폴더와 추가 콘텐츠 보존. PC 복호화 자료는 PyCTR와 사용자 로컬 boot9/seeddb만 이용, 키를 업로드/로그/배포하지 않는다. GC와 Wii RVZ→ISO 공통 처리.

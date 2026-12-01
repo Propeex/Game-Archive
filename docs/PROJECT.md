@@ -101,3 +101,9 @@
 - 키 내장/외부 조회/저장 없음. 각 콘텐츠의 TMD SHA-256 및 NCCH 내부 해시 검사, 원본 보존. 키 자동 도출, 모든 특수 콘텐츠/실기 호환성은 지원 또는 검증하지 않음.
 
 - v0.8.0 배포 완료: ef9445042e28bd186f2faa62ddcfdd0bc79132f4. Windows CI 49개 통과. 합성 암호화 본편 CXI 복호화 후 재구성, 다중 CIA와 DLC 복호화 검증. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46715206567) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.8.0). 실제 추가 파티션 병합, 모든 암호화 조합 및 DLC 설치/상용 게임 구동은 미검증. 카드 본편이 평문이고 추가 파티션만 암호화된 경우 CIA 출력에서 별도 키 처리 개선이 필요할 수 있다.
+
+## v0.9.0
+- CIA 한글판 생성 창에 CIA 분해 버튼. HackingToolkit9DS V12의 ExtractedRomFS/ExtractedExeFS/DecryptedExHeader.bin 구조를 참고해 기존 내장 엔진으로 분해, 탐색기 수동 수정, 확인 후 CIA 재조립 및 한글판 자동 등록. 기존 자동 패치 유지. 원본과 추가 콘텐츠 보존, 변경 없는 파일 재등록 차단.
+- PC 복호화는 PyCTR로 기존 PC의 boot9.bin/boot9_prot.bin 및 선택적 seeddb.bin 활용. 개별 16진수 키 입력, SD 카드, 본체 실행 불필요. 키 자료 자체가 없는 상태의 복호화는 지원하지 않으며 키 다운로드/배포 없음. GodMode9 자체는 PC 실행 파일이 아님.
+- GC 원본/한글판 RVZ 삽입 시 Wii와 동일한 ISO 자동 변환, 기종 매직/크기 검증, 원본 보존 및 진행률.
+- 수동 분해는 CIA 본편 RomFS/ExeFS 및 ExHeader 수정에 한정. 추가 콘텐츠는 보존만 함. ExeFS 파일 목록은 고정. 상용 게임 구동 및 실제 사용자 boot9 복호화는 별도 검증 필요.
