@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.5.0 — 개발 및 배포 검증 진행 중
+## 0.5.0 — 2026-12-02 (GitHub 배포 완료)
+- Windows CI: 자동 테스트 33개 모두 통과(실제 내장 Xdelta 라운드트립 및 Qt offscreen UI 포함). 초기 UI 테스트에서 발견된 화면 잔류 위젯 수정 후 재검증.
+- [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.5.0) / [성공한 빌드](https://github.com/Propeex/Game-Archive/actions/runs/46685638134). ZIP 및 SHA-256 자산 업로드 확인.
 - 파일별 MD5, CRC32, SHA-256 조회와 사용자 입력 해시 검사. IPS/Xdelta 결과의 세 종류 해시 검증.
 - 공식 Xdelta 3.2.2 Windows x64 엔진 내장. 사용자 별도 설치 불필요.
 - 수동 한글화 체크 제거. 원본 한국 지역 및 실제 한글판 등록으로 자동 상태 표시. 구동 관련 파일별 메모.
