@@ -19,7 +19,8 @@ def game_color(status,recommended):
 def clear(l):
     while l.count():
         i=l.takeAt(0)
-        if i.widget():i.widget().deleteLater()
+        if i.widget():
+            i.widget().hide();i.widget().deleteLater()
         elif i.layout():clear(i.layout())
 
 def form_dialog(parent,title):

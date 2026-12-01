@@ -2,7 +2,7 @@ name: Windows release
 on:
   push:
     branches: [main]
-    paths: [version.txt, .github/workflows/release.yml]
+    paths: [version.txt, .github/workflows/release.yml, tools/embed_xdelta.py]
   workflow_dispatch:
 permissions:
   contents: write
