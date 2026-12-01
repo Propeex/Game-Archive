@@ -45,3 +45,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.1: 최초 암호화 작업에서 유효한 Boot9가 없으면 Main.boot9_guide() 표시. ctr_register_boot9()는 보호 영역 해시 검증 후 로컬 3DSKeys에 원자적으로 저장. PyCTR 글로벌 키 캐시와 무관하게 파일 검증. 시스템 파일을 GitHub에 업로드하지 않는다.
 
 - v0.9.2: ctr_seeddb_entries/ctr_register_seeddb/ctr_seed_for_header로 로컬 seeddb 등록, 병합, 타이틀별 검증. 오류에 키 값은 표시하지 않는다. Main.seeddb_guide()에서 사용자 로컬 파일 등록. 암호화 자료를 릴리스에 포함하지 않는다.
+
+- v0.9.3: seeddb 미등록/누락/검증 불일치 구분. 오류의 확인 버튼은 종료만 수행하며 별도 등록 버튼으로만 안내 창을 연다. 필요한 Title ID가 없는 파일을 다시 등록하지 않는다.

@@ -463,6 +463,11 @@ class Tests(unittest.TestCase):
         p.write_bytes(bytes([1])+bytes(15)+tid.to_bytes(8,'little')+seed+bytes(8))
         self.assertEqual(ctr_register_seeddb(p,data),1)
         saved=data/'3DSKeys'/'seeddb.bin';self.assertEqual(ctr_seeddb_entries(saved),{tid:seed})
+        with self.assertRaisesRegex(ValueError,'같은 파일'):ctr_register_seeddb(p,data,tid+1)
+        self.assertEqual(ctr_seeddb_entries(saved),{tid:seed})
+        second=self.base/'second_seed.bin';second.write_bytes(bytes([1])+bytes(15)+(tid+1).to_bytes(8,'little')+bytes(16)+bytes(8))
+        self.assertEqual(ctr_register_seeddb(second,data,tid+1),2)
+        self.assertEqual(ctr_seeddb_entries(saved),{tid:seed,tid+1:bytes(16)})
         h=bytearray(512);h[0x118:0x120]=tid.to_bytes(8,'little');h[0x18f]=0x20
         h[0x114:0x118]=hashlib.sha256(seed+h[0x118:0x120]).digest()[:4]
         keys={'boot9':str(data/'boot9.bin'),'seeddb':str(saved)}
@@ -470,10 +475,10 @@ class Tests(unittest.TestCase):
             self.assertEqual(ctr_seed_for_header(h,keys),seed)
             h[0x114:0x118]=bytes(4)
             with self.assertRaisesRegex(ValueError,'검증값 불일치'):ctr_seed_for_header(h,keys)
-            h[0x118:0x120]=(tid+1).to_bytes(8,'little')
+            h[0x118:0x120]=(tid+2).to_bytes(8,'little')
             with self.assertRaisesRegex(ValueError,'seed 누락'):ctr_seed_for_header(h,keys)
             h[0x18f]=0;self.assertIsNone(ctr_seed_for_header(h,keys))
         p.write_bytes(bytes(16))
         with self.assertRaises(ValueError):ctr_register_seeddb(p,data)
-        self.assertEqual(ctr_seeddb_entries(saved),{tid:seed})
+        self.assertEqual(ctr_seeddb_entries(saved),{tid:seed,tid+1:bytes(16)})
 if __name__=='__main__':unittest.main(verbosity=2)

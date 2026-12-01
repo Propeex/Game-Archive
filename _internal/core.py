@@ -1384,8 +1384,11 @@ def ctr_seeddb_entries(path):
         entries[tid]=seed
     return entries
 
-def ctr_register_seeddb(source,data):
-    entries=ctr_seeddb_entries(source);folder=Path(data)/'3DSKeys';folder.mkdir(parents=True,exist_ok=True)
+def ctr_register_seeddb(source,data,required_title=None):
+    entries=ctr_seeddb_entries(source)
+    if required_title is not None and required_title not in entries:
+        raise ValueError(f'선택한 seeddb.bin에 필요한 Title ID {required_title:016X} 항목이 없습니다. 같은 파일을 다시 등록해도 해결되지 않습니다.')
+    folder=Path(data)/'3DSKeys';folder.mkdir(parents=True,exist_ok=True)
     dest=folder/'seeddb.bin';merged={}
     if dest.is_file():merged=ctr_seeddb_entries(dest)
     merged.update(entries)
@@ -1402,17 +1405,20 @@ def ctr_seed_for_header(h,keys):
     if keys.get('seeddb'):candidates.append(Path(keys['seeddb']))
     candidates.append(Path(keys['boot9']).with_name('seeddb.bin'))
     candidates.extend(Path(p)/'seeddb.bin' for p in config_dirs)
-    wrong=False;invalid=False
+    wrong=False;invalid=False;registered=set();found_db=False
     for p in dict.fromkeys(candidates):
         if not p.is_file():continue
+        found_db=True
         try:entries=ctr_seeddb_entries(p)
         except (ValueError,OSError):invalid=True;continue
+        registered.update(entries)
         seed=entries.get(tid)
         if seed is None:continue
         if hashlib.sha256(seed+h[0x118:0x120]).digest()[:4]==h[0x114:0x118]:return seed
         wrong=True
-    reason='게임의 seed 검증값 불일치' if wrong else 'seeddb.bin 파일 형식 오류' if invalid else '해당 게임의 seed 누락'
-    raise ValueError(f'SEEDDB 필요: {reason} (Title ID {tid:016X}). 설정에서 본인 기기의 seeddb.bin을 등록하고 다시 시도하세요.')
+    reason='게임의 seed 검증값 불일치' if wrong else 'seeddb.bin 파일 형식 오류' if invalid and not registered else '해당 게임의 seed 누락' if found_db else 'seeddb.bin 미등록'
+    detail=f'등록된 데이터베이스에서 확인한 고유 Title ID: {len(registered)}개. 해당 게임의 올바른 seed가 포함된 다른 파일이 필요합니다. 같은 파일을 다시 등록해도 해결되지 않습니다.' if found_db else '본인 기기의 seeddb.bin을 등록하세요.'
+    raise ValueError(f'SEEDDB 필요: {reason} (Title ID {tid:016X}).\n{detail}\n설정 → 3DS seeddb 등록에서 파일을 확인할 수 있습니다.')
 
 def ctr_local_ncch_keys(path,off,keys):
     from pyctr.type.ncch import NCCHReader,NCCHSeedError

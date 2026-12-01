@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.3 — 배포 검증 진행 중
+- 등록된 seeddb에 해당 게임의 Title ID가 없는 경우 등록 자체의 성공과 필요한 seed의 존재 여부를 구분해 안내. 확인 버튼으로 오류 창을 닫으면 자동 재등록 창을 열지 않음.
+- 오류 창의 '다른 seeddb 등록' 버튼은 선택 사항. 해당 Title ID를 포함하지 않는 파일을 다시 선택하면 등록하지 않고 구체적으로 안내. 기존 로컬 DB는 유지하며 필요한 파일을 선택했을 때 병합.
+- 설정의 seeddb 등록 창에서 현재 로컬 항목 수 확인. 실제 사용자 게임의 seed는 자동 생성하거나 다운로드하지 않음. 필요한 seed가 없는 경우 본인 게임의 올바른 복호화 자료 또는 복호화된 백업이 필요.
+
 ## 0.9.2 — 2026-12-02 (배포 완료; Windows CI 52개 통과)
 - [CI](https://github.com/Propeex/Game-Archive/actions/runs/46722691350) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.2). ZIP 및 체크섬 자산 업로드 확인. 합성 seeddb 등록/검증 및 오류 진단 테스트 통과. 실제 사용자 게임의 복호화 성공 여부는 미검증.
 - Boot9/seeddb 공통 복호화 오류를 seed 누락, seed 검증값 불일치, seeddb 형식 오류, NCCH 초기화 실패로 구분. 실패한 Title ID를 표시.

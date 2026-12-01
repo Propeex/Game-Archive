@@ -1,4 +1,4 @@
-import sys, os, json, tempfile
+import sys, os, json, tempfile, re
 from pathlib import Path
 from PySide6.QtCore import Qt,QMimeData,QUrl,QTimer,QThread,Signal,QStringListModel
 from PySide6.QtGui import QDrag,QColor,QIcon,QIntValidator,QDesktopServices
@@ -126,7 +126,7 @@ class UpdateCheck(QThread):
 class Main(QMainWindow):
     def __init__(self,root=ROOT,data=None):
         super().__init__();self.store=Store(root,data);self.selected=None;self.job=None;self.tab='original';self.lastsig=None;self.update_temp=None;self.update_check=None;self.setWindowTitle('Game Archive  ·  v'+updater.VERSION);self.resize(1170,790);self.setMinimumSize(780,530)
-        w=QWidget();self.setCentralWidget(w);outer=QVBoxLayout(w);outer.setContentsMargins(18,16,18,12);bar=QHBoxLayout();outer.addLayout(bar);title=QLabel('GAME ARCHIVE');title.setObjectName('brand');bar.addWidget(title);bar.addStretch();menu=QMenu(self);menu.addAction('데이터베이스 내보내기',self.export_db);menu.addAction('데이터베이스 가져오기',self.import_db);menu.addAction('파일 무결성 검사',self.verify);menu.addAction('3DS seeddb 등록',self.seeddb_guide);settings=QPushButton();settings.setIcon(QIcon(str(Path(__file__).with_name('settings.svg'))));settings.setToolTip('설정');settings.setMenu(menu)
+        w=QWidget();self.setCentralWidget(w);outer=QVBoxLayout(w);outer.setContentsMargins(18,16,18,12);bar=QHBoxLayout();outer.addLayout(bar);title=QLabel('GAME ARCHIVE');title.setObjectName('brand');bar.addWidget(title);bar.addStretch();menu=QMenu(self);menu.addAction('데이터베이스 내보내기',self.export_db);menu.addAction('데이터베이스 가져오기',self.import_db);menu.addAction('파일 무결성 검사',self.verify);menu.addAction('3DS seeddb 등록',lambda checked=False:self.seeddb_guide());settings=QPushButton();settings.setIcon(QIcon(str(Path(__file__).with_name('settings.svg'))));settings.setToolTip('설정');settings.setMenu(menu)
         split=QSplitter();outer.addWidget(split,1);left=QWidget();ll=QVBoxLayout(left);ll.setContentsMargins(0,0,8,0);split.addWidget(left);ll.addWidget(QLabel('라이브러리'));self.search=QLineEdit();self.search.setPlaceholderText('시리즈, 게임, 기종 검색');ll.addWidget(self.search);self.search.textChanged.connect(self.filter);self.tree=Tree(self);ll.addWidget(self.tree,1);self.tree.currentItemChanged.connect(self.selection);self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu);self.tree.customContextMenuRequested.connect(self.context);ll.addWidget(button('시리즈 생성',self.series))
         right=QWidget();rl=QVBoxLayout(right);rl.setContentsMargins(10,0,0,0);split.addWidget(right);split.setSizes([390,780]);split.setStretchFactor(1,1);a=QHBoxLayout();rl.addLayout(a);self.crumb=QLabel('');self.crumb.setWordWrap(True);a.addWidget(self.crumb,1);self.edit=button('정보 수정',self.edit_node);a.addWidget(self.edit);self.remove=button('항목 삭제',self.delete_node);a.addWidget(self.remove);scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(QFrame.Shape.NoFrame);rl.addWidget(scroll,1);body=QWidget();self.body=QVBoxLayout(body);self.body.setAlignment(Qt.AlignmentFlag.AlignTop);scroll.setWidget(body);trash=button('',self.trash_dialog);trash.setIcon(QIcon(str(Path(__file__).with_name('trash.svg'))));trash.setToolTip('휴지통');bar.addWidget(trash);bar.addWidget(settings);self.edit.hide();self.remove.hide();QTimer.singleShot(30,self.initial_refresh);self.timer=QTimer(self);self.timer.timeout.connect(self.sync);self.timer.start(3500)
         if sys.platform=='win32' and (self.store.root/'Game Archive.exe').exists():QTimer.singleShot(1500,self.check_update)
@@ -411,8 +411,16 @@ class Main(QMainWindow):
         except Exception as e:return self.error(e)
         self.tab='original'
         self.run(lambda s:s.apply_ctr_update(id,base,update,keys if mode!='plain' else None,base_keys),'3DS 업데이트 적용 중…')
-    def seeddb_guide(self):
-        d=QDialog(self);d.setWindowTitle('3DS 추가 복호화 자료 등록');d.resize(560,330);layout=QVBoxLayout(d)
+    def seeddb_guide(self,required_title=None):
+        d=QDialog(self);d.setWindowTitle('3DS 추가 복호화 자료 등록');d.resize(600,400);layout=QVBoxLayout(d)
+        current=Path(self.store.data)/'3DSKeys'/'seeddb.bin'
+        entries={}
+        try:
+            if current.is_file():entries=ctr_seeddb_entries(current)
+        except (ValueError,OSError):pass
+        info=QLabel(f'현재 등록: {len(entries)}개 Title ID' if entries else '현재 유효한 로컬 seeddb 미등록');info.setWordWrap(True);layout.addWidget(info)
+        if required_title is not None:
+            target=QLabel(f'필요한 Title ID: {required_title:016X}\n기존 파일에 해당 항목이 없거나 검증되지 않았습니다. 다른 올바른 파일을 선택하세요.');target.setWordWrap(True);target.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse);layout.addWidget(target)
         guide=QLabel('일부 3DS 게임은 Boot9 외에 게임별 seed가 필요합니다. 이미 보유한 seeddb.bin을 등록하거나, 본인 3DS의 GodMode9에서 HOME → More... → Build support files 메뉴를 이용해 seeddb.bin을 생성하세요. 생성된 파일을 PC로 옮긴 후 등록하면 됩니다. 해당 게임의 seed가 포함되어 있어야 합니다.');guide.setWordWrap(True);layout.addWidget(guide)
         layout.addWidget(button('GodMode9 공식 안내',lambda:QDesktopServices.openUrl(QUrl('https://github.com/d0k3/GodMode9#support-file-handling'))))
         status=QLabel('');status.setWordWrap(True);layout.addWidget(status)
@@ -420,7 +428,7 @@ class Main(QMainWindow):
         def choose():
             name,_=QFileDialog.getOpenFileName(d,'seeddb.bin 선택','','Seed DB (*.bin);;모든 파일 (*)')
             if not name:return
-            try:count=ctr_register_seeddb(name,self.store.data)
+            try:count=ctr_register_seeddb(name,self.store.data,required_title)
             except (ValueError,OSError) as e:status.setText(str(e));return
             self.statusBar().showMessage(f'seeddb 등록 완료 · {count}개 항목',7000);d.accept()
         register.clicked.connect(choose);bb.rejected.connect(d.reject)
@@ -597,9 +605,15 @@ class Main(QMainWindow):
         self.progress_stage=None;self.progress_started=time.monotonic()
         j=Job(self.store.root,self.store.data,fn);j.on_done=on_done;self.job=j;j.progress.connect(self.show_progress);j.failed.connect(self.job_error);j.success.connect(lambda:self.statusBar().showMessage('완료',5000));j.finished.connect(self.finished);j.start()
     def job_error(self,message):
-        self.statusBar().showMessage('작업 실패',5000);self.error(message)
+        self.statusBar().showMessage('작업 실패',5000)
         if message.startswith('SEEDDB 필요:'):
-            self.seeddb_guide()
+            match=re.search(r'Title ID ([0-9A-Fa-f]{16})',message)
+            d=QMessageBox(self);d.setIcon(QMessageBox.Icon.Warning);d.setWindowTitle('게임별 seed 필요');d.setText(message);d.setStandardButtons(QMessageBox.StandardButton.Ok)
+            register=d.addButton('다른 seeddb 등록',QMessageBox.ButtonRole.ActionRole);d.setDefaultButton(QMessageBox.StandardButton.Ok);d.exec()
+            if d.clickedButton()==register:self.seeddb_guide(int(match.group(1),16) if match else None)
+            return
+        self.error(message)
+
     def show_progress(self,stage,done,total):
         if not self.job:return
         now=time.monotonic()
