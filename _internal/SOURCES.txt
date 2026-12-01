@@ -1,0 +1,16 @@
+기종·BIOS·파일명 정책 조사 참고 문서 (2026-12-01)
+Libretro BIOS hub: https://docs.libretro.com/library/bios/
+PS1 Beetle PSX: https://docs.libretro.com/library/beetle_psx/
+Saturn Beetle Saturn: https://docs.libretro.com/library/beetle_saturn/
+Dreamcast/NAOMI Flycast: https://docs.libretro.com/library/flycast/
+NDS melonDS: https://docs.libretro.com/library/melonds/
+FDS Mesen: https://docs.libretro.com/library/mesen/
+PCE CD: https://docs.libretro.com/library/beetle_pce_fast/
+GBA mGBA: https://docs.libretro.com/library/mgba/
+GB/GBC Gambatte: https://docs.libretro.com/library/gambatte/
+Mega CD PicoDrive: https://docs.libretro.com/library/picodrive/
+Arcade filename policy: https://docs.libretro.com/guides/arcade-getting-started/
+Neo Geo Geolith: https://docs.libretro.com/library/geolith/
+Xdelta CLI: https://jmacd.github.io/xdelta/
+
+위 문서는 대표 에뮬레이터 기준이다. 그 외 목록은 초기 확장자 및 BIOS 후보 데이터이며 전수 검증되지 않았다. 게임 또는 BIOS 파일 자체는 포함하지 않는다.

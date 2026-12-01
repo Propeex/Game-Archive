@@ -1,0 +1,369 @@
+import sys, os, json, tempfile
+from pathlib import Path
+from PySide6.QtCore import Qt,QMimeData,QUrl,QTimer,QThread,Signal,QStringListModel
+from PySide6.QtGui import QDrag,QColor,QIcon,QIntValidator
+from PySide6.QtWidgets import *
+from core import *
+import updater
+from platforms import PLATFORMS,BIOS,OPTIONAL,label,search,SOURCES
+ROOT=Path(sys.executable).parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent.parent
+USER=int(Qt.ItemDataRole.UserRole)
+COPY=Qt.DropAction.CopyAction
+
+def button(text,fn):
+    b=QPushButton(text);b.clicked.connect(fn);return b
+
+def clear(l):
+    while l.count():
+        i=l.takeAt(0)
+        if i.widget():i.widget().deleteLater()
+        elif i.layout():clear(i.layout())
+
+def form_dialog(parent,title):
+    d=QDialog(parent);d.setWindowTitle(title);d.resize(470,220);l=QVBoxLayout(d);f=QFormLayout();l.addLayout(f);bb=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);bb.accepted.connect(d.accept);bb.rejected.connect(d.reject);l.addWidget(bb);return d,f
+
+def pick(parent,title,question,items):
+    val,ok=QInputDialog.getItem(parent,title,question,items,0,False);return val if ok else None
+
+class Editor(QDialog):
+    def __init__(self,parent,kind,row=None):
+        super().__init__(parent);self.kind=kind;self.row=dict(row) if row else {};self.setWindowTitle(KINDS[kind]+(' 수정' if row else ' 생성'));self.resize(470,220);l=QVBoxLayout(self);f=QFormLayout();l.addLayout(f);r=self.row
+        self.name=QLineEdit(r.get('name',''));f.addRow('이름',self.name)
+        if kind in GAME_KINDS:
+            self.year=QLineEdit(str(r.get('year') or ''));self.year.setPlaceholderText('연도 (필수)');self.year.setValidator(QIntValidator(1950,2100,self))
+            self.month=QLineEdit(str(r.get('month') or '') if row and r.get('date_precision',1)>=2 else '');self.month.setPlaceholderText('월 (선택)');self.month.setValidator(QIntValidator(1,12,self))
+            self.day=QLineEdit(str(r.get('day') or '') if row and r.get('date_precision',1)>=3 else '');self.day.setPlaceholderText('일 (선택)');self.day.setValidator(QIntValidator(1,31,self))
+            dates=QHBoxLayout();dates.addWidget(self.year,2);dates.addWidget(self.month,1);dates.addWidget(self.day,1);f.addRow('발매일',dates)
+            self.platform=QLineEdit(label(r.get('platform','')));self.platform.setPlaceholderText('한글, 약칭, 영문 검색');self.model=QStringListModel([],self)
+            self.alias_map={label(c):c for c in PLATFORMS};self.completer=QCompleter(self.model,self);self.completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion);self.completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive);self.platform.setCompleter(self.completer);self.completer.activated[str].connect(self.choose_platform);self.platform.textEdited.connect(self.platform_search);f.addRow('기종',self.platform)
+            self.official=QCheckBox('공식 한글화');self.official.setChecked(r.get('official')=='yes');self.fan=QCheckBox('유저 한글패치 존재');self.fan.setChecked(r.get('fan')=='yes');self.official.toggled.connect(lambda v:self.fan.setEnabled(not v));self.fan.setEnabled(not self.official.isChecked());f.addRow(self.official);f.addRow(self.fan)
+        bb=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);bb.accepted.connect(self.validate);bb.rejected.connect(self.reject);l.addWidget(bb)
+    def platform_search(self,text):
+        q=text.strip().casefold();self.model.setStringList(sorted(label(c) for c in PLATFORMS if q in search(c) or q in label(c).casefold()));self.completer.complete()
+    def choose_platform(self,text):
+        self.platform.setText(label(self.alias_map.get(text,text)))
+    def validate(self):
+        if not self.name.text().strip():return QMessageBox.warning(self,'입력','이름을 입력하세요.')
+        if self.kind in GAME_KINDS:
+            try:
+                y=int(self.year.text());m=int(self.month.text() or 1);d=int(self.day.text() or 1)
+                if not 1950<=y<=2100 or (self.day.text() and not self.month.text()):raise ValueError()
+                datetime.date(y,m,d)
+            except ValueError:return QMessageBox.warning(self,'발매일','올바른 연도, 월, 일을 입력하세요. 일은 월과 함께 입력하세요.')
+            t=self.platform.text().strip();code=self.alias_map.get(t)
+            if not code:
+                matches=[c for c in PLATFORMS if t.casefold() in (c.casefold(),label(c).casefold(),PLATFORMS[c]['ko'].casefold())];code=matches[0] if len(matches)==1 else None
+            if not code:return QMessageBox.warning(self,'기종','목록에서 기종을 선택하세요.')
+            self.choose_platform(code)
+        self.accept()
+    def values(self):
+        v={'name':self.name.text().strip()}
+        if self.kind in GAME_KINDS:
+            v.update(year=int(self.year.text()),month=int(self.month.text() or 1),day=int(self.day.text() or 1),date_precision=3 if self.day.text() else 2 if self.month.text() else 1,platform=self.alias_map[self.platform.text()],official='yes' if self.official.isChecked() else 'no',fan='yes' if self.fan.isChecked() and not self.official.isChecked() else 'no',expected=1)
+        return v
+
+class DragText(QLabel):
+    def __init__(self,text,paths):
+        super().__init__(text);self.paths=paths;self.start=None;self.setWordWrap(True);self.setCursor(Qt.CursorShape.OpenHandCursor);self.setStyleSheet('color:#ececec;padding:8px;')
+    def mousePressEvent(self,e):self.start=e.position().toPoint() if e.button()==Qt.MouseButton.LeftButton else None
+    def mouseMoveEvent(self,e):
+        if self.start is None or not e.buttons() & Qt.MouseButton.LeftButton or (e.position().toPoint()-self.start).manhattanLength()<QApplication.startDragDistance():return
+        self.start=None;paths=[p for p in self.paths if p.exists()]
+        if not paths:return
+        mime=QMimeData();mime.setUrls([QUrl.fromLocalFile(str(p)) for p in paths]);drag=QDrag(self);drag.setMimeData(mime);drag.exec(COPY,COPY)
+
+class DropArea(QFrame):
+    def __init__(self,fn,empty=True):
+        super().__init__();self.fn=fn;self.setAcceptDrops(True);self.setObjectName('drop' if empty else 'filled');l=QVBoxLayout(self);l.setContentsMargins(8,8,8,8);self.layout_=l
+        if empty:
+            t=QLabel('파일 또는 폴더를 여기에 드래그');t.setAlignment(Qt.AlignmentFlag.AlignCenter);l.addWidget(t);self.setMinimumHeight(70)
+    def dragEnterEvent(self,e):
+        if e.mimeData().hasUrls() and all(u.isLocalFile() for u in e.mimeData().urls()):e.setDropAction(COPY);e.accept()
+    def dropEvent(self,e):
+        paths=[u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()];e.setDropAction(COPY);e.accept();self.fn(paths)
+
+class RelatedList(QListWidget):
+    def mousePressEvent(self,e):
+        if not self.itemAt(e.position().toPoint()):self.clearSelection();self.setCurrentItem(None)
+        super().mousePressEvent(e)
+
+class Tree(QTreeWidget):
+    def __init__(self,owner):super().__init__();self.owner=owner;self.setHeaderHidden(True);self.setAlternatingRowColors(False);self.setIndentation(12);self.setUniformRowHeights(True);self.setAllColumnsShowFocus(False);self.setTextElideMode(Qt.TextElideMode.ElideNone);self.header().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents);self.header().setStretchLastSection(False);self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel);self.setDragEnabled(True);self.setAcceptDrops(True);self.setDropIndicatorShown(True);self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+    def mousePressEvent(self,e):
+        if not self.itemAt(e.position().toPoint()):self.clearSelection();self.setCurrentItem(None)
+        super().mousePressEvent(e)
+    def dropEvent(self,e):
+        src=self.currentItem();dst=self.itemAt(e.position().toPoint());e.ignore()
+        if not src or src.data(0,USER+2) or (dst and dst.data(0,USER+2)):return
+        id=src.data(0,USER);parent=dst.data(0,USER) if dst else None
+        self.owner.act(lambda:self.owner.store.move(id,parent),id)
+
+class Job(QThread):
+    success=Signal();failed=Signal(str)
+    def __init__(self,root,data,fn):super().__init__();self.root=root;self.data=data;self.fn=fn
+    def run(self):
+        s=None
+        try:s=Store(self.root,self.data);self.fn(s);self.success.emit()
+        except Exception as e:self.failed.emit(str(e))
+        finally:
+            if s:s.db.close()
+
+class UpdateCheck(QThread):
+    ready=Signal(object)
+    def run(self):
+        try:self.ready.emit(updater.fetch_update())
+        except Exception:self.ready.emit(None)
+
+class Main(QMainWindow):
+    def __init__(self,root=ROOT,data=None):
+        super().__init__();self.store=Store(root,data);self.selected=None;self.job=None;self.tab='original';self.lastsig=None;self.update_temp=None;self.update_check=None;self.setWindowTitle('Game Archive  ·  v'+updater.VERSION);self.resize(1170,790);self.setMinimumSize(780,530)
+        w=QWidget();self.setCentralWidget(w);outer=QVBoxLayout(w);outer.setContentsMargins(18,16,18,12);bar=QHBoxLayout();outer.addLayout(bar);title=QLabel('GAME ARCHIVE');title.setObjectName('brand');bar.addWidget(title);bar.addStretch();menu=QMenu(self);menu.addAction('데이터베이스 내보내기',self.export_db);menu.addAction('데이터베이스 가져오기',self.import_db);menu.addAction('파일 무결성 검사',self.verify);settings=QPushButton();settings.setIcon(QIcon(str(Path(__file__).with_name('settings.svg'))));settings.setToolTip('설정');settings.setMenu(menu)
+        split=QSplitter();outer.addWidget(split,1);left=QWidget();ll=QVBoxLayout(left);ll.setContentsMargins(0,0,8,0);split.addWidget(left);ll.addWidget(QLabel('라이브러리'));self.search=QLineEdit();self.search.setPlaceholderText('시리즈, 게임, 기종 검색');ll.addWidget(self.search);self.search.textChanged.connect(self.filter);self.tree=Tree(self);ll.addWidget(self.tree,1);self.tree.currentItemChanged.connect(self.selection);self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu);self.tree.customContextMenuRequested.connect(self.context);ll.addWidget(button('시리즈 생성',self.series))
+        right=QWidget();rl=QVBoxLayout(right);rl.setContentsMargins(10,0,0,0);split.addWidget(right);split.setSizes([390,780]);split.setStretchFactor(1,1);a=QHBoxLayout();rl.addLayout(a);self.crumb=QLabel('');self.crumb.setWordWrap(True);a.addWidget(self.crumb,1);self.edit=button('정보 수정',self.edit_node);a.addWidget(self.edit);self.remove=button('항목 삭제',self.delete_node);a.addWidget(self.remove);scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(QFrame.Shape.NoFrame);rl.addWidget(scroll,1);body=QWidget();self.body=QVBoxLayout(body);self.body.setAlignment(Qt.AlignmentFlag.AlignTop);scroll.setWidget(body);trash=button('',self.trash_dialog);trash.setIcon(QIcon(str(Path(__file__).with_name('trash.svg'))));trash.setToolTip('휴지통');bar.addWidget(trash);bar.addWidget(settings);self.edit.hide();self.remove.hide();QTimer.singleShot(30,lambda:self.refresh() if self.lastsig is None else None);self.timer=QTimer(self);self.timer.timeout.connect(self.sync);self.timer.start(3500)
+        if sys.platform=='win32' and (self.store.root/'Game Archive.exe').exists():QTimer.singleShot(1500,self.check_update)
+    def check_update(self):
+        self.update_check=UpdateCheck(self);self.update_check.ready.connect(self.update_ready);self.update_check.start()
+    def update_ready(self,temp):
+        self.update_temp=temp
+        if temp:self.statusBar().showMessage('새 버전 설치 중…');self.apply_update()
+    def apply_update(self):
+        if not self.update_temp:return
+        if self.job or QApplication.activeModalWidget():QTimer.singleShot(1000,self.apply_update);return
+        if self.update_check and self.update_check.isRunning():QTimer.singleShot(250,self.apply_update);return
+        try:
+            self.store.backup();updater.start_install(self.update_temp,self.store.root);self.update_temp=None;self.close()
+        except Exception as e:self.statusBar().showMessage('업데이트 실패: '+str(e),8000)
+    def error(self,e):QMessageBox.warning(self,'작업 실패',str(e))
+    def act(self,fn,id=None):
+        try:fn();self.refresh(id if id is not None else self.selected)
+        except Exception as e:self.error(e)
+    def refresh(self,id=None):
+        self.store.prune_missing()
+        current=self.tree.currentItem();preferred=current.parent().data(0,USER) if current and current.parent() else None
+        opened=set();it=QTreeWidgetItemIterator(self.tree)
+        while it.value():
+            x=it.value();
+            if x.isExpanded():opened.add(x.data(0,USER))
+            it+=1
+        self.tree.blockSignals(True);self.tree.clear();found=None;collections={}
+        def collected(id):
+            if id not in collections:collections[id]=self.store.collect(id)
+            return collections[id]
+        def add(r,parent):
+            nonlocal found
+            nid=r['id'];game=r['kind'] in GAME_KINDS;status=collected(nid) if game else 0; text=r['name']+(f"  ·  {r['year']}  {r['platform']}" if game else '');x=QTreeWidgetItem(parent,[text]);x.setData(0,USER,nid);x.setData(0,USER+2,False);x.setData(0,USER+1,(r['name']+' '+search(r['platform'])).casefold());x.setToolTip(0,text);children=[add(c,x) for c in self.store.children(nid) if r['kind']!='game' or c['kind']!='version'];
+            if r['kind']=='game':
+                for c in self.store.family(nid)[1:]:
+                    st=collected(c['id']);z=QTreeWidgetItem(x,[['○','◐','●'][st]+'  '+('★ ' if self.store.recommended(nid)==c['id'] else '')+c['name']+f"  ·  {c['year']}  {c['platform']}"]);z.setData(0,USER,c['id']);z.setData(0,USER+1,(c['name']+' '+search(c['platform'])).casefold());z.setData(0,USER+2,c['parent']!=nid);z.setToolTip(0,c['name']);z.setForeground(0,QColor(['#a8a8a8','#d5b476','#77bd96'][st]));children.append([st]);
+                    if c['id']==id and (found is None or preferred==nid or (preferred is None and c['parent']==nid)):found=z
+                items=[x.takeChild(0) for _ in range(x.childCount())];items.sort(key=lambda item:tuple(self.store.get(item.data(0,USER))[k] for k in ('year','month','day','name')));x.addChildren(items)
+            statuses=([status] if game else [])+[v for group in children for v in group];n=2 if statuses and all(v==2 for v in statuses) else 1 if any(v>0 for v in statuses) else 0;display=status if game else n;prefix=['○','◐','●'][display];x.setText(0,prefix+'  '+('★ ' if game and self.store.recommended(r['parent'] if r['kind']=='version' else nid)==nid else '')+text);x.setForeground(0,QColor(['#a8a8a8','#d5b476','#77bd96'][display]));x.setExpanded(nid in opened or not opened)
+            if nid==id:found=x
+            return statuses
+        for r in self.store.children():add(r,self.tree)
+        self.tree.setCurrentItem(found);
+        if found:
+            ancestor=found.parent()
+            while ancestor:ancestor.setExpanded(True);ancestor=ancestor.parent()
+            self.tree.scrollToItem(found)
+        self.tree.blockSignals(False);self.selected=id if found else None;self.filter(self.search.text());self.render();self.lastsig=self.signature()
+    def filter(self,text):
+        q=text.casefold().strip()
+        def walk(it,ancestor=False):
+            match=ancestor or q in it.data(0,USER+1);kids=[walk(it.child(i),match) for i in range(it.childCount())];show=match or any(kids);it.setHidden(not show)
+            if q and any(kids):it.setExpanded(True)
+            return show
+        for i in range(self.tree.topLevelItemCount()):walk(self.tree.topLevelItem(i))
+    def selection(self,it,prev):self.selected=it.data(0,USER) if it else None;self.tab='original';self.render()
+    def series(self):self.create('series',None)
+    def game(self):
+        if not self.selected:return
+        p=self.store.get(self.selected)
+        if p['kind'] in ('series','subseries'):self.create('game',p['id'])
+        elif p['kind']=='game':self.create('version',p['id'])
+    def related_panel(self,r):
+        id=r['id'];isbase=r['kind']=='game';panel=QFrame();panel.setObjectName('relatedPanel');l=QVBoxLayout(panel);l.setContentsMargins(8,8,8,8)
+        heading=QHBoxLayout();heading.addWidget(QLabel('관련 작품'));heading.addStretch();l.addLayout(heading)
+        ls=RelatedList();ls.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection);l.addWidget(ls,1)
+        rows=self.store.family(id)[1:] if isbase else self.store.bases(id)
+        for x in rows:
+            i=QListWidgetItem(f"{x['name']}\n{x['year']} · {x['platform']}");i.setData(USER,x['id']);ls.addItem(i)
+        def create():
+            self.create('version',id)
+        def link_or_unlink():
+            it=ls.currentItem()
+            if it:
+                other=it.data(USER);self.act(lambda:self.store.unlink(id,other) if isbase else self.store.unlink(other,id),id);return
+            candidates=self.store.link_candidates(id);names=[f"{x['name']} · {x['year']} · {x['platform']} [{x['id'][:8]}]" for x in candidates]
+            if not names:return QMessageBox.information(self,'관련작품','같은 시리즈에서 연결할 작품이 없습니다.')
+            value=pick(self,'기존 작품 연결','작품 선택',names)
+            if value:
+                other=candidates[names.index(value)]['id'];self.act(lambda:self.store.link(id,other) if isbase else self.store.link(other,id),id)
+        assets=Path(__file__).parent
+        new=button('',create);new.setIcon(QIcon(str(assets/'plus.svg')));new.setToolTip('관련 게임 생성');new.setVisible(isbase);heading.addWidget(new)
+        link=button('',link_or_unlink);heading.addWidget(link)
+        def mode():
+            selected=ls.currentItem() is not None;link.setIcon(QIcon(str(assets/('unlink.svg' if selected else 'link.svg'))));link.setToolTip('선택한 연결 해제' if selected else '기존 작품 연결')
+        ls.currentItemChanged.connect(lambda *_:mode());mode()
+        ls.itemDoubleClicked.connect(lambda it:self.refresh(it.data(USER)))
+        return panel
+    def create(self,kind,parent):
+        d=Editor(self,kind)
+        if d.exec()!=QDialog.DialogCode.Accepted:return
+        v=d.values()
+        try:
+            id=self.store.create(kind,v['name'],parent,v.get('year'),v.get('platform',''));self.store.update(id,**v);self.refresh(id)
+            code=v.get('platform')
+            if code in BIOS and not self.store.bios_present(code):QMessageBox.information(self,'BIOS 등록',f'{label(code)} BIOS가 아직 등록되지 않았습니다.\nBIOS 탭에 파일을 드래그하세요.\n에뮬레이터에 따라 필요 여부가 달라질 수 있습니다.')
+        except Exception as e:self.error(e)
+    def edit_node(self):
+        if not self.selected:return
+        r=self.store.get(self.selected);d=Editor(self,r['kind'],r)
+        if d.exec()==QDialog.DialogCode.Accepted:self.act(lambda:self.store.update(r['id'],**d.values()))
+    def context(self,pos):
+        it=self.tree.itemAt(pos)
+        if not it:return
+        self.tree.setCurrentItem(it);m=QMenu(self);r=self.store.get(self.selected)
+        if r['kind'] in ('series','subseries'):m.addAction('게임 생성',self.game)
+        elif r['kind'] in GAME_KINDS:pass
+        m.addAction('정보 수정',self.edit_node);m.addAction('항목 삭제',self.delete_node);m.exec(self.tree.viewport().mapToGlobal(pos))
+    def delete_node(self):
+        if not self.selected:return
+        r=self.store.get(self.selected)
+        if QMessageBox.question(self,'삭제',f"'{r['name']}' 및 하위 등록 정보를 삭제할까요?\n다른 원작에 연결된 관련작품은 보존됩니다. 관련작품 자체를 삭제하면 모든 연결이 제거됩니다.\n파일은 별도 삭제 폴더에 보존됩니다. DB 자동 복원은 지원하지 않습니다.")!=QMessageBox.StandardButton.Yes:return
+        self.act(lambda:(self.store.backup(),self.store.delete(r['id'])),r['parent'] or '')
+    def render(self):
+        clear(self.body);r=self.store.get(self.selected) if self.selected else None;self.edit.setVisible(bool(r));self.remove.setVisible(bool(r));self.crumb.setText('')
+        if not r:return
+        chain=[];p=r
+        while p:chain.insert(0,p['name']);p=self.store.get(p['parent']) if p['parent'] else None
+        self.crumb.setText(' / '.join(chain));h=QLabel(r['name']);h.setWordWrap(True);h.setObjectName('heading');self.body.addWidget(h)
+        if r['kind'] not in GAME_KINDS:
+            actions=QHBoxLayout();
+            if r['kind']=='series':actions.addWidget(button('세부 시리즈 생성',lambda:self.create('subseries',r['id'])))
+            actions.addWidget(button('게임 생성',self.game));actions.addStretch();self.body.addLayout(actions)
+            for c in self.store.children(r['id']):self.body.addWidget(button(c['name']+(f"   ·   {c['year']}  {c['platform']}" if c['year'] else ''),lambda checked=False,id=c['id']:self.refresh(id)))
+            return
+        id=r['id'];code=r['platform'];self.body.addWidget(QLabel(f"{display_date(r)}  ·  {code}"))
+        self.body.addWidget(QLabel('공식 한글화' if r['official']=='yes' else '공식 한글화는 없으나 유저 한글패치 존재' if r['fan']=='yes' else '공식 한글화, 유저 한글화 없음'))
+        bases=[r] if r['kind']=='game' else self.store.bases(id)
+        for base in bases:
+            bid=base['id'];chosen=self.store.recommended(bid);prefix=base['name']+' · ' if len(bases)>1 else '';self.body.addWidget(button(prefix+'★ 추천 플레이 버전: '+(self.store.get(chosen)['name'] if chosen else '선택'),lambda checked=False,bid=bid:self.recommend(bid)))
+        if code=='PC':self.body.addWidget(QLabel('PC 게임은 정보 등록만 지원합니다.'));self.body.addWidget(self.related_panel(r));return
+        roles=self.store.roles(id)+(['bios'] if code in BIOS else []);tabs=QTabWidget();panes=QHBoxLayout();panes.addWidget(tabs,2);panes.addWidget(self.related_panel(r),1);self.body.addLayout(panes);add=QPushButton('＋');tabs.setCornerWidget(add);add.clicked.connect(lambda:self.add_tab(id));
+        for role in roles:
+            if role=='bios':
+                fs=self.store.bios_files(code);page=DropArea(lambda paths:self.run(lambda s:s.import_bios(code,paths)),empty=not fs);pl=page.layout_;tabs.addTab(page,'BIOS');pl.addWidget(QLabel('등록된 MD5와 일치하는 BIOS 보유' if self.store.bios_present(code) else '검증된 BIOS 미보유'))
+                for path in fs:
+                    line=QHBoxLayout();name=self.store.bios_match(code,path);line.addWidget(DragText('⠿  '+path.name+('' if name else ' · 검증 불일치'),[path]),1)
+                    remove=button('',lambda checked=False,p=path:self.act(lambda:self.store.trash_bios(code,p)));remove.setIcon(QIcon(str(Path(__file__).with_name('trash.svg'))));remove.setToolTip('휴지통으로 이동');line.addWidget(remove);pl.addLayout(line)
+                if not fs:
+                    hint=QLabel('필요 파일: '+', '.join(n for n,h in BIOS[code]));hint.setWordWrap(True);pl.addWidget(hint)
+                pl.addStretch();continue
+            bundles=self.store.bundles(id,role);page=DropArea(lambda paths,role=role:self.import_files(id,role,paths),empty=not bundles);pl=page.layout_;pl.setAlignment(Qt.AlignmentFlag.AlignTop);tabs.addTab(page,ROLES[role]);
+            for b in bundles:
+                box=QFrame();box.setObjectName('filecard');line=QHBoxLayout(box);files=self.store.bundle_files(b);root=self.store.bundle_root(b);manifest=json.loads(b['manifest']);name=next(iter(manifest),r['name']) if len(manifest)==1 else r['name']+' '+(b['region']+'판' if b['region'] else ROLES[role]);name+=f'  ·  {len(files)}개 파일' if len(manifest)>1 else '';text='⠿  '+name+ ('\n'+b['memo'] if b['memo'] else '');line.addWidget(DragText(text,[root] if any(p.parent!=root for p in files) else files),1)
+                if role=='original':line.addWidget(button('✎',lambda checked=False,b=b:self.memo(b)))
+                trash=button('',lambda checked=False,b=b:self.act(lambda:self.store.trash(b)));trash.setIcon(QIcon(str(Path(__file__).with_name('trash.svg'))));trash.setToolTip('휴지통으로 이동');line.addWidget(trash);pl.addWidget(box)
+            pl.addStretch()
+        tabs.setCurrentIndex(roles.index(self.tab) if self.tab in roles else 0);tabs.currentChanged.connect(lambda i:setattr(self,'tab',roles[i]) if i>=0 else None)
+        if r['official']!='yes' and self.store.state(id)['patch_ready']:self.body.addWidget(button('한글판 생성',lambda:self.patch(id)))
+    def add_tab(self,id):
+        r=self.store.get(id);available=[v for k,v in ROLES.items() if k not in self.store.roles(id) and (r['official']!='yes' or k=='aux')]
+        if not available:return
+        v=pick(self,'탭 추가','추가할 보관함',available)
+        if v:self.tab=next(k for k,x in ROLES.items() if x==v);self.act(lambda:self.store.add_tab(id,self.tab))
+    def recommend(self,base):
+        rows=self.store.family(base);names=[f"{x['name']} · {x['year']} · {x['platform']}" for x in rows];v=pick(self,'추천 플레이 버전','한 작품의 버전 중 하나 선택',names)
+        if v:self.act(lambda:self.store.recommend(base,rows[names.index(v)]['id']))
+    def memo(self,b):
+        t,ok=QInputDialog.getText(self,'버전 메모','원본 파일 묶음 버전 메모',text=b['memo'])
+        if ok:
+            with self.store.db:self.store.db.execute('UPDATE bundles SET memo=? WHERE id=?',(t,b['id']))
+            self.refresh(self.selected)
+    def import_files(self,id,role,paths):
+        region=memo=''
+        if role=='original':
+            region,memo=guess([Path(p).name for p in paths]);d,f=form_dialog(self,'원본 지역 및 버전');c=QComboBox();c.addItems(['선택','일본','북미','유럽','세계','한국']);c.setCurrentText(region or '선택');f.addRow('발매 지역',c);m=QLineEdit(memo);f.addRow('버전 메모',m)
+            if d.exec()!=QDialog.DialogCode.Accepted:return
+            region=c.currentText();memo=m.text()
+            if region=='선택':return self.error('지역을 선택하세요.')
+        self.tab=role;self.run(lambda s:s.import_bundle(id,role,paths,region,memo))
+    def patch(self,id):
+        sources=[p for b in self.store.bundles(id,'original') if len(json.loads(b['manifest']))==1 for p in self.store.bundle_files(b) if p.suffix.lower() not in ('.cue','.m3u','.m3u8','.gdi','.ccd','.sub','.zip','.7z','.rar')];patches=[p for b in self.store.bundles(id,'patch') for p in self.store.bundle_files(b) if p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff')]
+        if not sources or not patches:return self.error('단일 파일 원본 및 IPS/Xdelta 패치가 필요합니다. 다중 파일 게임 패치는 지원하지 않습니다.')
+        d,f=form_dialog(self,'한글판 생성');a=QComboBox();b=QComboBox()
+        for p in sources:a.addItem(p.name,str(p))
+        for p in patches:b.addItem(p.name,str(p))
+        md=QLineEdit();md.setReadOnly(True)
+        def md5():md.setText(digest(Path(a.currentData()),'md5'))
+        a.currentIndexChanged.connect(md5);md5();f.addRow('원본',a);f.addRow('원본 MD5',md);f.addRow('패치',b);exp=QLineEdit();exp.setPlaceholderText('선택 · 32자리 MD5');f.addRow('결과 MD5',exp)
+        if d.exec()!=QDialog.DialogCode.Accepted:return
+        src=Path(a.currentData());pat=Path(b.currentData());expected=exp.text()
+        def task(s):
+            with tempfile.TemporaryDirectory() as t:
+                out=Path(t)/('output'+src.suffix);patch_file(src,pat,out,expected);s.import_bundle(id,'korean',[out])
+        self.tab='korean';self.run(task)
+    def run(self,fn):
+        if self.job:return
+        self.centralWidget().setEnabled(False);self.statusBar().showMessage('파일 처리 중…');j=Job(self.store.root,self.store.data,fn);self.job=j;j.failed.connect(self.error);j.success.connect(lambda:self.statusBar().showMessage('완료',5000));j.finished.connect(self.finished);j.start()
+    def finished(self):
+        j=self.job;self.job=None;self.centralWidget().setEnabled(True);self.refresh(self.selected);j.deleteLater()
+    def signature(self):
+        rows=[]
+        for b in self.store.bundles():
+            for p in self.store.bundle_files(b):
+                try:rows.append((str(p),p.stat().st_size,p.stat().st_mtime_ns))
+                except OSError:pass
+        for code in BIOS:
+            for p in self.store.bios_files(code):
+                try:rows.append((str(p),p.stat().st_size,p.stat().st_mtime_ns))
+                except OSError:pass
+        return tuple(rows)
+    def sync(self):
+        if self.job or QApplication.activeModalWidget():return
+        sig=self.signature()
+        if sig!=self.lastsig:self.refresh(self.selected)
+    def verify(self):
+        bad=[self.store.get(b['node'])['name']+' / '+ROLES[b['role']] for b in self.store.bundles() if self.store.status(b,True)!=2];QMessageBox.information(self,'무결성 검사','변경 또는 누락:\n'+'\n'.join(bad) if bad else '등록된 게임 파일의 SHA-256 일치')
+    def trash_dialog(self):
+        d=QDialog(self);d.setWindowTitle('휴지통');d.resize(520,350);l=QVBoxLayout(d);ls=QListWidget();l.addWidget(ls);rows=self.store.bundles(deleted=1);bios=regular_files(self.store.root/'Trash'/'BIOS')
+        for b in rows:ls.addItem(self.store.get(b['node'])['name']+' · '+ROLES[b['role']]+' · '+next(iter(json.loads(b['manifest'])),''))
+        for p in bios:ls.addItem('BIOS · '+p.name)
+        def restore():
+            i=ls.currentRow()
+            if i>=0:
+                try:
+                    if i<len(rows):self.store.untrash(rows[i]);rows.pop(i)
+                    else:self.store.restore_bios(bios[i-len(rows)]);bios.pop(i-len(rows))
+                    ls.takeItem(i)
+                except Exception as e:self.error(e)
+        l.addWidget(button('선택 파일 복원',restore));d.exec();self.refresh(self.selected)
+    def migrate(self):
+        p,_=QFileDialog.getOpenFileName(self,'v0.1 보관소의 archive.sqlite3 선택','','SQLite (*.sqlite3)')
+        if p:self.run(lambda s:s.migrate_legacy(p))
+    def export_db(self):
+        p,_=QFileDialog.getSaveFileName(self,'DB 내보내기','GameArchive.sqlite3','SQLite (*.sqlite3)')
+        if p:self.act(lambda:self.store.backup(p))
+    def import_db(self):
+        p,_=QFileDialog.getOpenFileName(self,'DB 가져오기','','SQLite (*.sqlite3)')
+        if p and QMessageBox.question(self,'가져오기','현재 등록 정보를 교체합니다. 기존 데이터는 백업합니다. 실제 게임 파일은 이동하지 않습니다.')==QMessageBox.StandardButton.Yes:self.act(lambda:self.store.restore_db(p),'')
+    def closeEvent(self,e):
+        if self.job:e.ignore();return
+        if self.update_check and self.update_check.isRunning():
+            self.statusBar().showMessage('업데이트 확인 중 · 잠시 후 닫기',2000);e.ignore();return
+        try:self.store.backup();self.store.db.close();e.accept()
+        except Exception as ex:self.error(ex);e.ignore()
+
+STYLE='''QWidget {background:#212121;color:#ececec;font-family:"Malgun Gothic","Segoe UI",sans-serif;font-size:13px;} QLabel#brand{font-size:21px;font-weight:700;color:#ededed;letter-spacing:1px;} QLabel#heading{font-size:29px;font-weight:700;padding:9px 0;} QLineEdit,QComboBox,QTreeWidget,QListWidget{background:#292929;border:1px solid #414141;border-radius:6px;padding:6px;selection-background-color:#505050;} QTreeWidget{background:#292929;padding:0;outline:0;} QTreeWidget::item{height:29px;border:0;background:#292929;} QTreeWidget::item:selected{background:#383838;color:#ffffff;border:0;outline:0;} QTreeWidget::item:focus{outline:0;} QTreeWidget::item:hover:!selected{background:#292929;} QTreeWidget::branch{background:#292929;border:0;border-image:none;image:none;} QTreeWidget::branch:selected{background:#292929;} QTreeWidget::branch:has-children:closed{image:url(@ASSET@/chevron-right.svg);} QTreeWidget::branch:has-children:open{image:url(@ASSET@/chevron-down.svg);} QPushButton{background:#303030;border:1px solid #454545;border-radius:7px;padding:8px 12px;} QPushButton:hover{background:#414141;} QPushButton:disabled{color:#777;background:#262626;} QPushButton::menu-indicator{image:none;width:0;} QComboBox::drop-down{border:0;width:18px;} QComboBox::down-arrow{image:url(@ASSET@/chevron-down.svg);width:12px;height:12px;} QGroupBox{border:1px solid #444;border-radius:8px;margin-top:15px;padding:12px;} QTabWidget::pane{border:1px solid #414141;border-radius:7px;padding:8px;} QTabBar::tab{background:#292929;padding:10px 15px;border-radius:5px;} QTabBar::tab:selected{background:#464646;color:#fff;} QFrame#drop{border:1px dashed #575757;border-radius:9px;} QFrame#filled{border:0;} QFrame#filecard{border:1px solid #454545;border-radius:8px;background:#292929;} QFrame#filecard QLabel{background:transparent;} QSplitter::handle{background:#383838;width:2px;} QMenu,QAbstractItemView{background:#292929;border:1px solid #444;outline:0;} QMenu::item:selected,QAbstractItemView::item:selected{background:#484848;} QScrollBar:vertical{background:#222;width:10px;} QScrollBar:horizontal{background:#222;height:10px;} QScrollBar::handle{background:#555;border-radius:4px;min-height:25px;min-width:25px;} QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;}'''.replace('@ASSET@',Path(__file__).parent.as_posix())
+
+def main():
+    if sys.platform=='win32':
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('GameArchive.Desktop')
+        except Exception:pass
+    app=QApplication(sys.argv);app.setStyle('Fusion');app.setStyleSheet(STYLE);app.setApplicationName('Game Archive');app.setWindowIcon(QIcon(str(Path(__file__).with_name('archive.ico'))))
+    try:w=Main();w.show();return app.exec()
+    except Exception as e:QMessageBox.critical(None,'시작 실패',str(e));return 1
+if __name__=='__main__':sys.exit(main())
