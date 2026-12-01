@@ -56,3 +56,5 @@
 - DolphinTool 2512 공식 Windows x64 배포본을 최초 사용 시 자동 다운로드하여 SHA-256 검증 후 로컬 캐시. 별도 설치나 사용자 설정 불필요. 첫 변환에는 인터넷과 Windows 기본 tar.exe 필요. 프로그램 릴리스 용량/업데이트 허용 목록 유지.
 - 스크럽 없이 변환. RVZ 헤더/ISO 크기/디스크 헤더 검사, 용량 부족 및 변환 실패 시 전체 신규 파일 묶음 롤백. ISO에는 기존 이름 및 발매일 규칙 적용.
 - Wii 이외 기종과 기존 등록 RVZ에는 자동 변환하지 않음. 압축 안의 RVZ는 직접 풀어서 등록.
+
+- v0.6.1 배포 완료: 릴리스 소스 커밋 d02d451b58cd65aed765bb68b0ae6e5f965843fd; Windows CI 40개 자동 테스트 통과. 합성 Wii 디스크 RVZ→ISO SHA-256 일치, 등록 및 롤백 테스트 성공. [빌드](https://github.com/Propeex/Game-Archive/actions/runs/46705442470) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.6.1). 실제 상용 게임과 사용자 PC 테스트는 미실시.

@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.6.1 — 배포 검증 진행 중
+## 0.6.1 — 2026-12-02 (GitHub 배포 완료)
+- Windows CI 자동 테스트 40개 통과. 공식 DolphinTool 2512를 이용한 합성 Wii 디스크 ISO→RVZ→ISO 왕복 SHA-256 일치 확인. 등록 파일명/날짜/원본 보존 및 실패 롤백 테스트 성공.
+- [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.6.1) / [Windows 빌드](https://github.com/Propeex/Game-Archive/actions/runs/46705442470). ZIP 및 SHA-256 자산 등록 확인. 실제 상용 Wii 게임 및 사용자 PC에서의 변환은 별도 확인 필요.
 - Wii 원본/한글판 탭에 RVZ를 삽입하면 자동으로 ISO 변환 후 등록. 원본 RVZ는 변경하거나 삭제하지 않음.
 - DolphinTool 2512 공식 Windows x64 배포본을 최초 사용 시 자동 다운로드하여 SHA-256 검증 후 로컬 캐시. 별도 설치나 사용자 설정 불필요. 첫 변환에는 인터넷과 Windows 기본 tar.exe 필요. 프로그램 릴리스 용량/업데이트 허용 목록 유지.
 - 스크럽 없이 변환. RVZ 헤더/ISO 크기/디스크 헤더 검사, 용량 부족 및 변환 실패 시 전체 신규 파일 묶음 롤백. ISO에는 기존 이름 및 발매일 규칙 적용.
