@@ -124,3 +124,5 @@
 - 설정의 3DS seeddb 등록 및 필요한 경우 오류 후 등록 안내 창 제공. 본인 기기에서 만든 seeddb.bin만 PC 로컬 3DSKeys 폴더에 저장하고 기존 항목과 병합.
 - 해당 게임의 seed 검증값을 검사하며 비-seed 암호화에는 별도 seeddb를 요구하지 않음. Boot9 재등록 불필요.
 - 실제 상용 게임 복호화는 미검증. 키/seed 자료를 내장하거나 다운로드하지 않음.
+
+- v0.9.2 배포 완료: 29e6750cb0eeba77e9b26f6930a0f1566095e796. Windows CI 52개 통과, ZIP/체크섬 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46722691350) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.2). 사용자 게임 복호화 미검증.

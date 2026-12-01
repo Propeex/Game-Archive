@@ -1,6 +1,7 @@
 # Changelog
 
-## 0.9.2 — 배포 검증 진행 중
+## 0.9.2 — 2026-12-02 (배포 완료; Windows CI 52개 통과)
+- [CI](https://github.com/Propeex/Game-Archive/actions/runs/46722691350) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.2). ZIP 및 체크섬 자산 업로드 확인. 합성 seeddb 등록/검증 및 오류 진단 테스트 통과. 실제 사용자 게임의 복호화 성공 여부는 미검증.
 - Boot9/seeddb 공통 복호화 오류를 seed 누락, seed 검증값 불일치, seeddb 형식 오류, NCCH 초기화 실패로 구분. 실패한 Title ID를 표시.
 - 설정의 3DS seeddb 등록 및 필요한 경우 오류 후 등록 안내 창 제공. 본인 기기에서 만든 seeddb.bin만 PC 로컬 3DSKeys 폴더에 저장하고 기존 항목과 병합.
 - 해당 게임의 seed 검증값을 검사하며 비-seed 암호화에는 별도 seeddb를 요구하지 않음. Boot9 재등록 불필요.
