@@ -173,3 +173,6 @@
 
 - v0.9.8 배포 완료: https://github.com/Propeex/Game-Archive/actions/runs/46734464194
 - v0.9.9 배포 완료: bc13cf392cf26f386c937e740198671fb02464dd. Windows CI 58개 통과, ZIP/체크섬 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46734751056) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.9).
+
+## v0.9.10
+- 관련 버전 없는 원작을 자동 추천. 기존 및 신규 작품에 즉시 적용, 별 표시와 추천 색상 적용, 선택 버튼 대신 자동 추천 표시. 관련판 추가 시 자동 추천 해제, 마지막 관련판 삭제/연결 해제 시 자동 추천 복원. 수동 추천 기록은 변경하지 않음. ROM 면제 파란색 우선 유지. 실제 미등록 이식작의 존재 여부는 외부 조회하지 않음.

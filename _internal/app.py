@@ -285,8 +285,12 @@ class Main(QMainWindow):
             note=QLabel(memo);note.setWordWrap(True);self.body.addWidget(note)
         if r['kind']=='game':
             chosen=self.store.recommendations(id);line=QHBoxLayout()
-            b=button(('★' if chosen else '☆')+' 추천 버전'+(f' ({len(chosen)})' if chosen else ''),lambda:self.recommend(id))
-            b.setToolTip('이 원작 및 관련작품 중 복수 선택');line.addWidget(b);line.addStretch();self.body.addLayout(line)
+            if self.store.automatic_recommendation(id):
+                auto=QLabel('★ 자동 추천');auto.setToolTip('관련 버전이 없는 작품은 자동 추천됩니다.');line.addWidget(auto)
+            else:
+                b=button(('★' if chosen else '☆')+' 추천 버전'+(f' ({len(chosen)})' if chosen else ''),lambda:self.recommend(id))
+                b.setToolTip('이 원작 및 관련작품 중 복수 선택');line.addWidget(b)
+            line.addStretch();self.body.addLayout(line)
         if code=='PC':self.body.addWidget(QLabel('PC 게임은 정보 등록만 지원합니다.'));self.body.addWidget(self.related_panel(r));return
         roles=self.store.roles(id)+(['bios'] if bios_supported(code) else []);tabs=QTabWidget();panes=QHBoxLayout();panes.addWidget(tabs,2);panes.addWidget(self.related_panel(r),1);self.body.addLayout(panes)
         controls=QWidget();ctl=QHBoxLayout(controls);ctl.setContentsMargins(0,0,0,0);ctl.setSpacing(3)
@@ -339,6 +343,7 @@ class Main(QMainWindow):
         self.tab='original';self.act(lambda:self.store.remove_tab(id,role))
     def recommend(self,base):
         if self.store.get(base)['kind']!='game':return
+        if self.store.automatic_recommendation(base):return
         rows=self.store.family(base);chosen=self.store.recommendations(base)
         d=QDialog(self);d.setWindowTitle('추천 플레이 버전');d.resize(460,320);l=QVBoxLayout(d);l.addWidget(QLabel('추천할 버전을 모두 선택하세요.'))
         ls=QListWidget();l.addWidget(ls,1)

@@ -130,7 +130,11 @@ class Store(Archive):
         with self.db:
             self.db.execute('DELETE FROM related WHERE base=? AND version=?',(base,version))
             self.db.execute('DELETE FROM recommendations WHERE base=? AND version=?',(base,version))
+    def automatic_recommendation(self,base):
+        return bool(self.db.execute("SELECT 1 FROM nodes n WHERE n.id=? AND n.kind='game' AND NOT EXISTS (SELECT 1 FROM related r WHERE r.base=n.id)",(base,)).fetchone())
     def recommendations(self,base):
+        # Derive automatic recommendations; never persist them as manual choices.
+        if self.automatic_recommendation(base):return {base}
         return {r[0] for r in self.db.execute('SELECT version FROM recommendations WHERE base=?',(base,))}
     def recommended(self,base):
         # Compatibility with older callers; use recommendations() for UI.
@@ -144,7 +148,7 @@ class Store(Archive):
     def recommend(self,base,version):
         self.set_recommendations(base,self.recommendations(base)|{version})
     def is_recommended(self,id):
-        return bool(self.db.execute('SELECT 1 FROM recommendations WHERE version=?',(id,)).fetchone())
+        return self.automatic_recommendation(id) or bool(self.db.execute('SELECT 1 FROM recommendations WHERE version=?',(id,)).fetchone())
     def delete(self,id):
         doomed={id,*[x['id'] for x in self.descendants(id)]}
         for n in self.all():

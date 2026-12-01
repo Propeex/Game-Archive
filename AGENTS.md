@@ -63,3 +63,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.8: game_color(status,recommended,rom_required)에서 ROM 면제 파란색 최우선. 메인 트리의 원작/관련판 및 관련 작품 목록에 적용.
 
 - v0.9.9: Store.empty_trash()는 Trash만 영구 삭제, 활성 Library/BIOS 및 별도 _보관된_삭제파일 보존. 사용자 확인 필수, 실패한 기록 유지.
+
+- v0.9.10: 자동 추천은 related 연결이 없는 원작에 대한 파생 상태이며 recommendations 테이블에 쓰지 않는다. 수동 선택 보존 및 관련판 변경 즉시 반영.

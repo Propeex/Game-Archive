@@ -99,12 +99,28 @@ class Tests(unittest.TestCase):
         bad=self.base/'bad.gba'
         with self.assertRaises(ValueError):patch_file(self.src,p,bad,{'crc32':'00000000'})
         self.assertFalse(bad.exists())
+    def test_automatic_recommendation(self):
+        base=self.game
+        self.assertTrue(self.s.automatic_recommendation(base))
+        self.assertEqual(self.s.recommendations(base),{base})
+        self.assertTrue(self.s.is_recommended(base))
+        self.assertFalse(self.s.db.execute('SELECT 1 FROM recommendations WHERE base=?',(base,)).fetchone())
+        v=self.s.create('version','이식판',base,2010,'GBA')
+        self.assertFalse(self.s.automatic_recommendation(base))
+        self.assertEqual(self.s.recommendations(base),set())
+        self.s.set_recommendations(base,[v]);self.assertEqual(self.s.recommendations(base),{v})
+        self.s.delete(v);self.assertEqual(self.s.recommendations(base),{base})
+        v=self.s.create('version','리메이크',base,2011,'GBA')
+        self.assertEqual(self.s.recommendations(base),set())
+        self.s.set_recommendations(base,[base]);self.s.delete(v)
+        v=self.s.create('version','합본',base,2012,'GBA')
+        self.assertEqual(self.s.recommendations(base),{base})
     def test_multi_recommendations(self):
         b=self.s.create('game','원작2',self.series,2005,'GBA');v=self.s.create('version','합본',self.game,2010,'GBA');w=self.s.create('version','리마스터',self.game,2011,'GBA');self.s.link(b,v)
         self.s.set_recommendations(self.game,[self.game,v,w]);self.s.set_recommendations(b,[v]);self.assertEqual(self.s.recommendations(self.game),{self.game,v,w});self.assertEqual(self.s.recommendations(b),{v})
         with self.assertRaises(ValueError):self.s.set_recommendations(b,[w])
         with self.assertRaises(ValueError):self.s.set_recommendations(v,[v])
-        self.s.unlink(b,v);self.assertEqual(self.s.recommendations(b),set());self.assertEqual(self.s.recommendations(self.game),{self.game,v,w})
+        self.s.unlink(b,v);self.assertEqual(self.s.recommendations(b),{b});self.assertEqual(self.s.recommendations(self.game),{self.game,v,w})
     def test_recommendation_migration(self):
         v=self.s.create('version','합본',self.game,2010,'GBA')
         with self.s.db:
