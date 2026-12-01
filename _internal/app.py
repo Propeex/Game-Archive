@@ -306,7 +306,7 @@ class Main(QMainWindow):
             bundles=self.store.bundles(id,role);page=DropArea(lambda paths,role=role:self.import_files(id,role,paths),empty=not bundles);pl=page.layout_;pl.setAlignment(Qt.AlignmentFlag.AlignTop);tabs.addTab(page,ROLES[role]);
             for b in bundles:
                 box=QFrame();box.setObjectName('filecard');line=QHBoxLayout(box);files=self.store.bundle_files(b);root=self.store.bundle_root(b);manifest=json.loads(b['manifest']);name=next(iter(manifest),r['name']) if len(manifest)==1 else canonical_name(r['name'],role,b['region']);name+=f'  ·  {len(files)}개 파일' if len(manifest)>1 else '';meta=' · '.join(x for x in (b['memo'],'보관용' if role=='patch' and self.store.is_archive_only(b) else '') if x);text='⠿  '+name+ ('\n'+meta if meta else '');line.addWidget(DragText(text,[root] if any(p.parent!=root for p in files) else files),1)
-                if role in ('original','aux'):
+                if role in ('original','aux','update'):
                     edit=button('✎',lambda checked=False,b=b:self.memo(b));edit.setToolTip('버전/파일 메모 수정');line.addWidget(edit)
                 if role=='patch':
                     archive=button('▣',lambda checked=False,b=b:self.act(lambda:self.store.set_archive_only(b,not self.store.is_archive_only(b))))
@@ -318,16 +318,17 @@ class Main(QMainWindow):
         def tab_changed(i):
             role=roles[i] if 0<=i<len(roles) else None
             if role:self.tab=role
-            remove_tab.setEnabled(role in ('patch','korean','aux'))
+            remove_tab.setEnabled(role in ('patch','korean','aux','update'))
         tabs.setCurrentIndex(roles.index(self.tab) if self.tab in roles else 0);tabs.currentChanged.connect(tab_changed);tab_changed(tabs.currentIndex())
+        if code=='3DS' and self.store.patch_sources(id,False) and any(self.store.status(b)==2 for b in self.store.bundles(id,'update')):self.body.addWidget(button('업데이트 적용판 생성',lambda:self.apply_update_rom(id)))
         if self.store.state(id)['patch_ready']:self.body.addWidget(button('한글판 생성',lambda:self.patch(id)))
     def add_tab(self,id):
-        r=self.store.get(id);available=[v for k,v in ROLES.items() if k!='original' and k not in self.store.roles(id) and (r['rom_required'] or k=='aux')]
+        r=self.store.get(id);available=[v for k,v in ROLES.items() if k!='original' and k not in self.store.roles(id) and (r['rom_required'] or k=='aux') and (k!='update' or r['platform']=='3DS')]
         if not available:return
         v=pick(self,'탭 추가','추가할 보관함',available)
         if v:self.tab=next(k for k,x in ROLES.items() if x==v);self.act(lambda:self.store.add_tab(id,self.tab))
     def remove_tab(self,id,role):
-        if role not in ('patch','korean','aux'):return
+        if role not in ('patch','korean','aux','update'):return
         if self.store.bundles(id,role):
             return QMessageBox.information(self,'탭 제거','파일을 먼저 휴지통으로 이동한 뒤 탭을 제거하세요. 파일은 자동 삭제하지 않습니다.')
         self.tab='original';self.act(lambda:self.store.remove_tab(id,role))
@@ -382,8 +383,24 @@ class Main(QMainWindow):
             memo,ok=QInputDialog.getText(self,'파일 메모','구동 관련 파일 메모 (선택)')
             if not ok:return
         self.tab=role;self.run(lambda s:s.import_bundle(id,role,paths,region,memo), 'Wii RVZ 확인 및 ISO 변환 중…' if self.store.get(id)['platform']=='WII' and role in ('original','korean') else '파일 처리 중…')
+    def apply_update_rom(self,id):
+        bases=self.store.patch_sources(id,False);updates=[b for b in self.store.bundles(id,'update') if self.store.status(b)==2]
+        if not bases or not updates:return
+        d,f=form_dialog(self,'3DS 업데이트 적용');a=QComboBox();u=QComboBox()
+        for b in bases:a.addItem(self.store.bundle_files(b)[0].name,b['id'])
+        for b in updates:
+            p=self.store.bundle_files(b)[0]
+            try:_,v=ctr_update_info(p)
+            except ValueError:continue
+            u.addItem(p.name+f' · v{v}',b['id'])
+        if not u.count():return self.error('지원되는 업데이트 CIA가 없습니다.')
+        f.addRow('원본',a);f.addRow('업데이트',u)
+        note=QLabel('본편과 동일한 Title ID의 복호화된 업데이트 CIA만 지원합니다. 원본은 보존되며 결과는 원본 탭에 등록합니다.');note.setWordWrap(True);f.addRow(note)
+        if d.exec()!=QDialog.DialogCode.Accepted:return
+        base,update=a.currentData(),u.currentData();self.tab='original'
+        self.run(lambda s:s.apply_ctr_update(id,base,update),'3DS 업데이트 적용 중…')
     def patch_3ds(self,id):
-        sources=[p for b in self.store.bundles(id,'original') if self.store.status(b)==2 and len(json.loads(b['manifest']))==1 for p in self.store.bundle_files(b) if p.suffix.lower() in CTR_SOURCE_SUFFIXES]
+        sources=[p for b in self.store.patch_sources(id) for p in self.store.bundle_files(b) if p.suffix.lower() in CTR_SOURCE_SUFFIXES]
         bundles=[b for b in self.store.active_patches(id) if self.store.status(b)==2 and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in self.store.bundle_files(b))]
         if not sources or not bundles:return self.error('복호화된 3DS/CCI/CXI/CIA 원본과 RomFS/ExeFS 패치 ZIP 또는 폴더가 필요합니다.')
         d,f=form_dialog(self,'3DS 한글판 생성');d.resize(700,480);a=QComboBox();b=QComboBox();fmt=QComboBox()
@@ -431,7 +448,7 @@ class Main(QMainWindow):
                 if not mode:return
                 if mode.startswith('내부'):return self.patch_3ds(id)
             elif overlay:return self.patch_3ds(id)
-        sources=[p for b in self.store.bundles(id,'original') if len(json.loads(b['manifest']))==1 for p in self.store.bundle_files(b) if p.suffix.lower() not in ('.cue','.m3u','.m3u8','.gdi','.ccd','.sub','.zip','.7z','.rar')];patches=[p for b in self.store.active_patches(id) for p in self.store.bundle_files(b) if p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff')]
+        sources=[p for b in self.store.patch_sources(id) for p in self.store.bundle_files(b) if p.suffix.lower() not in ('.cue','.m3u','.m3u8','.gdi','.ccd','.sub','.zip','.7z','.rar')];patches=[p for b in self.store.active_patches(id) for p in self.store.bundle_files(b) if p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff')]
         if not sources or not patches:return self.error('단일 파일 원본 및 IPS/Xdelta 패치가 필요합니다. 다중 파일 게임 패치는 지원하지 않습니다.')
         d,f=form_dialog(self,'한글판 생성');a=QComboBox();b=QComboBox()
         for p in sources:a.addItem(p.name,str(p))

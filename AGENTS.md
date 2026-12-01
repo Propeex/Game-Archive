@@ -33,3 +33,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.6.2: BIOS 카탈로그의 모든 항목을 수집 기준으로 표시하고 미검증 후보를 별도 표시한다. archive_only 테이블은 패치 묶음 단위 보관 전용 상태를 관리한다. 원본은 비한국 지역 접미사, 한국판과 한글판은 게임명만. 하단 지역 중복 표시 금지. migrate_rom_names()가 안전한 기존 관리 파일명과 참조를 자동 변경하며 고정명/불완전 묶음은 보존한다.
 
 - v0.6.3: 파일 등록 진행률은 Store.progress(stage,done,total) → Job.progress Qt 신호 → Main.show_progress. Python int 바이트 값은 Qt object 신호로 전달해 2GiB 초과 오버플로 방지. RVZ는 출력 크기 기반 추정치, SHA-256은 읽은 바이트 기준. total=0은 불확정 진행률. 프로세스 종료/검증 및 DB 등록 후에만 전체 완료.
+
+- v0.7.0: 3DS update 역할 및 applied_updates 테이블. ctr_merge_update는 복호화된 단일 콘텐츠 CIA의 본편 ID 일치 확인, RomFS/ExeFS 병합, ExHeader 보존, 재검증. 업데이트 적용판은 원본 역할에 별도 저장하고 한글패치 입력 우선. Dolphin 압축 해제는 py7zr로 변경, Setup v2 마커로 의존성 설치.

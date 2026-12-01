@@ -4,6 +4,7 @@ Windows용 개인 게임 시리즈·수집·파일 관리 프로그램. 게임�
 
 ## 다운로드 및 개발 상태
 - [최신 릴리스](https://github.com/Propeex/Game-Archive/releases/latest) — Windows ZIP 다운로드.
+- v0.7.0: 3DS 업데이트 적용판 생성 및 우선 한글패치, Dolphin LZMA 압축 해제 수정.
 - v0.6.3: RVZ 변환 실시간 단계별 진행률·속도·예상 잔여 시간.
 - v0.6.2: BIOS 전체 수집 목록, 한글패치 보관 전용, 원본/한글판 파일명 정리.
 - v0.6.1: Wii RVZ 삽입 시 ISO 자동 변환. 최초 사용 시 공식 DolphinTool 자동 다운로드.

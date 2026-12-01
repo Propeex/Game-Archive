@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 — 배포 검증 진행 중
+- 3DS 업데이트 탭 추가: 복호화된 단일 콘텐츠 본편 업데이트 CIA 등록, Title ID 대조, RomFS/ExeFS 병합 및 ExHeader 적용. 원본은 유지하며 원본 탭에 게임명 지역판 업데이트 적용 파일 등록.
+- 한글판 생성 시 업데이트 적용판을 우선 사용. 여러 적용판은 선택 가능. 업데이트 및 원본을 별도 보존.
+- Dolphin 7z 압축 해제에서 Windows tar의 LZMA 미지원 오류 해결: py7zr 사용. 기존 캐시 재사용, 최초 실행에 의존성 설치.
+- 제한: 암호화된 CIA, DLC, 다중 콘텐츠 업데이트, 실행 코드 없는 업데이트는 미지원. 합성 데이터 CI 검증과 실제 게임 구동은 구분.
+
 ## 0.6.3 — 2026-12-02 (GitHub 배포 완료)
 - Windows CI 테스트/빌드 성공, [릴리스 ZIP 및 체크섬](https://github.com/Propeex/Game-Archive/releases/tag/v0.6.3) 업로드 확인. [CI 기록](https://github.com/Propeex/Game-Archive/actions/runs/46709485904). 실제 대용량 게임의 변환 속도 실측은 미실시.
 - Wii RVZ 자동 ISO 변환 시 하단 실시간 진행 표시: 현재 단계, 파일명, 처리량/전체 크기, 백분율 및 측정 가능한 경우 속도/현재 단계 예상 잔여 시간.

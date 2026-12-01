@@ -45,8 +45,10 @@ def check_hashes(actual,expected):
     mismatches=[f'{key.upper()}: {actual[key]}' for key,value in expected.items() if actual[key]!=value]
     if mismatches:raise ValueError('해시 불일치: '+', '.join(mismatches))
 
-def canonical_name(name,role,region=''):
-    if role=='original':return slug(name+' '+region+'판' if region and region!='한국' else name)
+def canonical_name(name,role,region='',updated=False):
+    if role=='original':
+        base=slug(name+' '+region+'판' if region and region!='한국' else name)
+        return base[:62].rstrip()+' 업데이트 적용' if updated else base
     return slug(name if role=='korean' else name+' '+ROLES[role])
 
 def stamp(p,year,month=1,day=1):
@@ -99,6 +101,7 @@ class Store(Archive):
             self.db.execute("INSERT OR IGNORE INTO recommendations SELECT CASE WHEN kind='version' THEN parent ELSE id END,id FROM nodes WHERE recommended=1 AND kind IN ('game','version')")
             self.db.execute('UPDATE nodes SET recommended=0 WHERE recommended<>0')
             self.db.execute('CREATE TABLE IF NOT EXISTS archive_only(bundle TEXT PRIMARY KEY REFERENCES bundles(id) ON DELETE CASCADE)')
+            self.db.execute('CREATE TABLE IF NOT EXISTS applied_updates(bundle TEXT PRIMARY KEY REFERENCES bundles(id) ON DELETE CASCADE, title TEXT NOT NULL, version INTEGER NOT NULL)')
     def children(self,parent=None):
         return self.db.execute("SELECT * FROM nodes WHERE parent IS ? ORDER BY CASE WHEN kind IN ('series','subseries') THEN 0 ELSE 1 END,COALESCE(year,0),month,day,name COLLATE NOCASE",(parent,)).fetchall()
     def bases(self,id):
@@ -201,7 +204,8 @@ class Store(Archive):
         if len(regular_files(root))!=len(files) or not files or b['role']=='aux' or any(p.parent!=root for p in files) or self.status(b)!=2:return
         if PLATFORMS.get(self.get(b['node'])['platform'],{}).get('keep') or any(p.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi') for p in files):return
         if len(files)>1 and any(p.suffix.lower() in ('.zip','.7z','.rar') for p in files):return
-        oldbase=canonical_name(old,b['role'],b['region'])
+        updated=self.is_updated(b)
+        oldbase=canonical_name(old,b['role'],b['region'],updated)
         candidates=[oldbase]
         if b['role']=='original':candidates.extend([slug(old+' '+b['region']+'판'),slug(old)])
         if b['role']=='korean':candidates.insert(0,slug(old+' 한글판'))
@@ -209,7 +213,7 @@ class Store(Archive):
             if all(p.name.startswith(candidate) and re.fullmatch(r'(?: \(\d+\))?\.[^/\\]+',p.name[len(candidate):]) for p in files):
                 oldbase=candidate;break
         else:return False
-        newbase=canonical_name(new,b['role'],b['region'])
+        newbase=canonical_name(new,b['role'],b['region'],updated)
         mapping={p.name:newbase+p.name[len(oldbase):] for p in files if p.name.startswith(oldbase)}
         if not mapping or len(mapping)!=len(files) or oldbase==newbase:return
         if len({n.casefold() for n in mapping.values()})!=len(mapping) or any((root/n).exists() and n not in mapping for n in mapping.values()):raise ValueError('이름 변경 대상 파일 충돌')
@@ -244,11 +248,34 @@ class Store(Archive):
             raise
         shutil.rmtree(prev,ignore_errors=True)
         return True
+    def is_updated(self,b):
+        return bool(self.db.execute('SELECT 1 FROM applied_updates WHERE bundle=?',(b['id'],)).fetchone())
+    def patch_sources(self,id,prefer_updated=True):
+        rows=[b for b in self.bundles(id,'original') if self.status(b)==2 and len(json.loads(b['manifest']))==1]
+        if self.get(id)['platform']=='3DS':
+            rows=[b for b in rows if self.bundle_files(b)[0].suffix.lower() in CTR_SOURCE_SUFFIXES]
+            updated=[b for b in rows if self.is_updated(b)]
+            if prefer_updated and updated:return updated
+            if not prefer_updated:return [b for b in rows if not self.is_updated(b)]
+        return rows
+    def apply_ctr_update(self,id,base_id,update_id):
+        base=next((b for b in self.patch_sources(id,False) if b['id']==base_id),None)
+        update=next((b for b in self.bundles(id,'update') if b['id']==update_id and self.status(b)==2),None)
+        if not base or not update or len(self.bundle_files(update))!=1:raise ValueError('원본 또는 업데이트 파일이 누락되었습니다.')
+        src=self.bundle_files(base)[0];upd=self.bundle_files(update)[0]
+        title,version=ctr_update_info(upd)
+        with tempfile.TemporaryDirectory(prefix='GameArchiveUpdateROM-') as t:
+            kind='3ds' if src.suffix.lower() in ('.3ds','.cci') else src.suffix.lower()[1:]
+            out=Path(t)/('result.'+kind)
+            report_progress(getattr(self,'progress',None),'3DS 업데이트 병합 및 검증 중')
+            ctr_rebuild(src,[],Path(t),out,output_kind=kind,update=upd)
+            return self.import_bundle(id,'original',[out],base['region'],f'업데이트 v{version}',applied_update=(f'{title:016x}',version))
     def migrate_rom_names(self):
         # Retry only old canonical names, including trash; never rename arbitrary fixed layouts.
         changed=0;issues=[];backed=False
         for role in ('original','korean'):
             for b in [*self.bundles(role=role),*self.bundles(role=role,deleted=1)]:
+                if self.is_updated(b):continue
                 row=self.get(b['node']);old=slug(row['name']+' 한글판') if role=='korean' else slug(row['name'])
                 new=canonical_name(row['name'],role,b['region'])
                 files=self.bundle_files(b)
@@ -276,6 +303,7 @@ class Store(Archive):
             if new.exists():new.rename(old)
             raise
     def add_tab(self,id,role):
+        if role=='update' and self.get(id)['platform']!='3DS':raise ValueError('3DS 전용 탭입니다.')
         if role not in ROLES: raise ValueError('잘못된 탭')
         with self.db:self.db.execute('INSERT OR IGNORE INTO tabs VALUES(?,?)',(id,role))
     def roles(self,id):
@@ -284,7 +312,7 @@ class Store(Archive):
         roles.update(b['role'] for b in self.bundles(id))
         return [r for r in ROLES if r in roles and (r!='original' or row['rom_required'] or self.bundles(id,r))]
     def remove_tab(self,id,role):
-        if role not in ('korean','patch','aux'):raise ValueError('기본 탭은 제거할 수 없습니다.')
+        if role not in ('korean','patch','aux','update'):raise ValueError('기본 탭은 제거할 수 없습니다.')
         if self.bundles(id,role):raise ValueError('탭 안의 파일을 먼저 휴지통으로 이동하세요.')
         with self.db:self.db.execute('DELETE FROM tabs WHERE node=? AND role=?',(id,role))
     def localization(self,id):
@@ -340,10 +368,11 @@ class Store(Archive):
     def collect(self,id):
         r=self.get(id); s=self.state(id); existing=bool(any(self.bundle_files(b) for b in self.bundles(id)))
         roles=self.roles(id)
-        optional_complete=all((s['fan'] if role=='korean' else s[role]) for role in roles if role in ('korean','patch','aux'))
+        optional_complete=all((s['fan'] if role=='korean' else s[role]) for role in roles if role in ('korean','patch','aux','update'))
         localized_complete='patch' not in roles or s['fan'] or s['archive_only']
+        if 'update' in roles:optional_complete=optional_complete and any(self.is_updated(b) and self.status(b)==2 for b in self.bundles(id,'original'))
         return 2 if (not r['rom_required'] or s['playable']) and optional_complete and localized_complete else 1 if existing else 0
-    def import_bundle(self,id,role,paths,region='',memo=''):
+    def import_bundle(self,id,role,paths,region='',memo='',applied_update=None):
         progress=getattr(self,'progress',None)
         report_progress(progress,'파일 확인 중')
         row=self.get(id); code=row['platform']; pinfo=PLATFORMS.get(code,{}); plan,warnings=import_plan(paths)
@@ -352,6 +381,10 @@ class Store(Archive):
             if source.is_dir() and source.name.casefold() in ('romfs','extractedromfs','exefs','extractedexefs'):
                 plan={Path(source.name)/k:v for k,v in plan.items()}
         if code=='PC':raise ValueError('PC는 정보만 등록합니다.')
+        if role=='update':
+            if code!='3DS' or len(plan)!=1 or next(iter(plan.values())).suffix.lower()!='.cia':raise ValueError('복호화된 3DS 업데이트 CIA 한 개를 등록하세요.')
+            ctr_update_info(next(iter(plan.values())))
+        if applied_update is not None and (code!='3DS' or role!='original' or len(plan)!=1):raise ValueError('잘못된 업데이트 적용판')
         # Incomplete descriptor sets are not silently treated as complete.
         if warnings: raise ValueError('연결 파일 누락: '+'; '.join(warnings[:5]))
         if role in ('original','korean') and pinfo.get('ext') and not any(p.suffix.lower().lstrip('.') in pinfo['ext']+['zip','7z','rar'] for p in plan):raise ValueError('해당 기종의 알려진 게임 파일 형식이 아닙니다.')
@@ -362,7 +395,7 @@ class Store(Archive):
             stored=self.db.execute('SELECT hashes FROM source_hashes WHERE bundle=?',(b['id'],)).fetchone()
             if self.status(b) == 2 and (hashes==sorted(json.loads(b['manifest']).values()) or (stored and hashes==json.loads(stored[0]))):raise ValueError('이미 등록된 동일 파일 묶음입니다.')
         bid=uuid.uuid4().hex; root=self.role_path(id,role)/bid; root.mkdir(parents=True,exist_ok=False)
-        base=canonical_name(row['name'],role,region)
+        base=canonical_name(row['name'],role,region,applied_update is not None)
         # Single files rename except fixed-name systems. Complex sets preserve exact names/paths to avoid broken references.
         mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and not (code=='3DS' and role=='patch' and src.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.7z','.rar')) and (role=='patch' or not pinfo.get('keep')) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
         # Flat CUE/M3U/CCD groups can be renamed safely when all internal references are rewritten.
@@ -410,6 +443,7 @@ class Store(Archive):
             report_progress(progress,'라이브러리 등록 중')
             with self.db:
                 self.db.execute('INSERT INTO bundles VALUES(?,?,?,?,?,?,0)',(bid,id,role,region,memo,json.dumps(manifest,ensure_ascii=False))); self.db.execute('INSERT INTO source_hashes VALUES(?,?)',(bid,json.dumps(hashes))); self.db.execute('INSERT OR IGNORE INTO tabs VALUES(?,?)',(id,role))
+                if applied_update is not None:self.db.execute('INSERT INTO applied_updates VALUES(?,?,?)',(bid,*applied_update))
             return bid
         except Exception: shutil.rmtree(root);raise
     def trash(self,b):
@@ -620,7 +654,7 @@ def ctr_ncsd_parts(path):
     if 0 not in parts:raise ValueError('본편 파티션이 없습니다.')
     return parts
 
-def ctr_cia_parts(path):
+def ctr_cia_parts(path,update=False):
     h=ctr_read(path,0,0x2020)
     if ctr_u(h,0)!=0x2020:raise ValueError('지원하지 않는 CIA 헤더')
     cert,ticket,tmd_size=(ctr_u(h,p) for p in (8,12,16))
@@ -633,7 +667,7 @@ def ctr_cia_parts(path):
     if not 1<=count<=64 or body+0x9c4+count*0x30>len(tmd):raise ValueError('지원하지 않는 CIA 콘텐츠 수')
     offset=ctr_align(tmd_offset+tmd_size);start=offset;end=Path(path).stat().st_size;parts={}
     title=ctr_u(tmd,body+0x4c,8,'big')
-    if title>>32!=0x00040000:raise ValueError('본편 게임 CIA만 지원합니다. 업데이트/DLC/시스템 CIA는 제외됩니다.')
+    if title>>32!=(0x0004000e if update else 0x00040000):raise ValueError('3DS 게임 업데이트 CIA가 아닙니다.' if update else '본편 게임 CIA만 지원합니다. 업데이트/DLC/시스템 CIA는 제외됩니다.')
     for i in range(count):
         r=body+0x9c4+i*0x30
         cid=ctr_u(tmd,r,4,'big');idx=ctr_u(tmd,r+4,2,'big');flags=ctr_u(tmd,r+6,2,'big');size=ctr_u(tmd,r+8,8,'big')
@@ -737,7 +771,7 @@ def ctr_run(exe,args,work,outputs=()):
     if p.returncode or re.search(r'(^|\n)\s*ERROR:',log,re.I) or any(not Path(f).exists() or (Path(f).is_file() and not Path(f).stat().st_size) for f in outputs):
         raise ValueError('3DS 처리 실패: '+log[-1300:])
 
-def ctr_rebuild(source,patches,patch_root,out,expected='',output_kind=None):
+def ctr_rebuild(source,patches,patch_root,out,expected='',output_kind=None,update=None):
     source,out=Path(source).resolve(),Path(out).resolve()
     expected=expected_hashes(expected)
     if out.exists():raise FileExistsError(str(out))
@@ -760,7 +794,12 @@ def ctr_rebuild(source,patches,patch_root,out,expected='',output_kind=None):
             parts[0]=w/'part0.bin';shutil.copy2(source,parts[0])
         orig=parts[0];ncch,_=ctr_ncch_header(orig);title=ctr_u(ncch,0x118,8)
         if title>>32!=0x00040000:raise ValueError('본편 게임 NCCH만 지원합니다. 업데이트/DLC/시스템 파일은 제외됩니다.')
-        entries=ctr_unpack_patch(patches,patch_root,w/'patch');plan=ctr_overlay_plan(entries,title)
+        if update is not None:
+            update_title,version=ctr_update_info(update)
+            if update_title!=(title | (0xe<<32)):raise ValueError('업데이트와 원본의 Title ID가 일치하지 않습니다.')
+            plan={}
+        else:
+            entries=ctr_unpack_patch(patches,patch_root,w/'patch');plan=ctr_overlay_plan(entries,title)
         # Validate executable filesystem entry names before native extraction.
         unit=512<<ncch[0x18e]
         if ctr_u(ncch,0x1a4):
@@ -781,6 +820,9 @@ def ctr_rebuild(source,patches,patch_root,out,expected='',output_kind=None):
             romdir.mkdir();ctr_run(tool,['-xvtf','romfs','romfs.bin','--romfs-dir',romdir.name],w,[romdir])
         if has_exe:
             exedir.mkdir();ctr_run(tool,['-xvtf','exefs','exefs.bin','--header',exeh.name,'--exefs-dir',exedir.name],w,[exedir,exeh])
+        if update is not None:
+            ctr_merge_update(update,title,w,tool,sections)
+            args=[a for kv in sections.items() for a in (kv[0],kv[1].name)]
         old_exh=(w/'exh.bin').read_bytes();new_exh=bytearray(old_exh)
         if len(old_exh)!=0x800:raise ValueError('지원하지 않는 원본 ExHeader')
         for (role,tail),p in plan.items():
@@ -804,6 +846,12 @@ def ctr_rebuild(source,patches,patch_root,out,expected='',output_kind=None):
         rebuilt=w/'rebuilt.cxi';ctr_run(tool,['-cvtf','cxi',rebuilt.name,*args,'--not-encrypt'],w,[rebuilt])
         rebuilt_h,_=ctr_ncch_header(rebuilt)
         if ctr_u(rebuilt_h,0x118,8)!=title:raise ValueError('재구성 Title ID 불일치')
+        if update is not None:
+            for flag,offset in (('--exh',0),('--exefs',0),('--romfs',0)):
+                if flag not in sections:continue
+                verify=w/('merged_'+sections[flag].name)
+                ctr_run(tool,['-xvtf','cxi',rebuilt.name,flag,verify.name],w,[verify])
+                if digest(verify)!=digest(sections[flag]):raise ValueError('업데이트 재구성 영역 검증 실패: '+flag)
         # Re-extract changed sections and compare actual overlay bytes; a tool exit code alone is insufficient.
         checked=w/'check';checked.mkdir()
         if has_rom:
@@ -920,15 +968,11 @@ def dolphin_archive(data,progress=None):
 @contextmanager
 def dolphin_tool(data,progress=None):
     if os.name!='nt':raise ValueError('자동 RVZ 변환은 Windows x64에서 지원합니다.')
-    # Windows built-in bsdtar supports 7z. No separate package installer or system changes.
-    tar=Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'tar.exe'
-    if not tar.is_file():raise ValueError('Windows 기본 tar.exe가 필요합니다.')
     archive=dolphin_archive(data,progress)
     report_progress(progress,'DolphinTool 압축 해제 중')
     with tempfile.TemporaryDirectory(prefix='GameArchiveDolphin-') as tmp:
         folder=Path(tmp)
-        p=subprocess.run([str(tar),'-xf',str(archive),'-C',str(folder)],capture_output=True,timeout=300,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-        if p.returncode:raise ValueError('공식 Dolphin 압축 해제 실패: '+p.stderr.decode(errors='replace')[-500:])
+        extract_dolphin_archive(archive,folder)
         tools=list(folder.rglob('DolphinTool.exe'))
         if len(tools)!=1 or not inside(tools[0],folder):raise ValueError('DolphinTool을 찾을 수 없습니다.')
         yield tools[0]
@@ -963,3 +1007,76 @@ def rvz_to_iso(tool,source,dest,info=None,progress=None,stage='RVZ → ISO 변�
         report_progress(progress,stage,size,size)
     except Exception:
         dest.unlink(missing_ok=True);raise
+
+
+def ctr_update_info(path):
+    parts,version=ctr_cia_parts(path,update=True)
+    if set(parts)!={0}:raise ValueError('현재 단일 본편 콘텐츠 업데이트 CIA만 지원합니다.')
+    h,_=ctr_ncch_header(path,parts[0][0],parts[0][1])
+    if not ctr_u(h,0x180) or not ctr_u(h,0x1a4):raise ValueError('실행 영역이 없는 업데이트는 지원하지 않습니다.')
+    return ctr_u(h,0x118,8),version
+
+def ctr_exefs_entries(path):
+    path=Path(path);h=ctr_read(path,0,0x200);result={}
+    for i in range(10):
+        name=h[i*16:i*16+8].split(b'\0',1)[0]
+        if not name:continue
+        if not re.fullmatch(rb'[A-Za-z0-9_.-]{1,8}',name) or name in result:raise ValueError('잘못된 ExeFS 이름')
+        start=ctr_u(h,i*16+8)+0x200;n=ctr_u(h,i*16+12)
+        if not n or start+n>path.stat().st_size:raise ValueError('잘못된 ExeFS 범위')
+        data=ctr_read(path,start,n)
+        if hashlib.sha256(data).digest()!=h[0x1e0-i*32:0x200-i*32]:raise ValueError('ExeFS 해시 불일치')
+        result[name]=data
+    return result
+
+def ctr_write_exefs(path,entries):
+    if len(entries)>10:raise ValueError('ExeFS 항목 수 초과')
+    h=bytearray(0x200);pos=0
+    with Path(path).open('wb') as f:
+        f.write(h)
+        for i,(name,data) in enumerate(entries.items()):
+            h[i*16:i*16+len(name)]=name
+            h[i*16+8:i*16+12]=pos.to_bytes(4,'little')
+            h[i*16+12:i*16+16]=len(data).to_bytes(4,'little')
+            h[0x1e0-i*32:0x200-i*32]=hashlib.sha256(data).digest()
+            f.write(data);pad=(-len(data))%512;f.write(b'\0'*pad);pos+=len(data)+pad
+        f.seek(0);f.write(h)
+
+def ctr_merge_update(update,title,w,tool,sections):
+    specs,_=ctr_cia_parts(update,update=True);off,n,_=specs[0]
+    upd=w/'update.cxi';ctr_copy_range(update,upd,off,n)
+    h,_=ctr_ncch_header(upd)
+    if ctr_u(h,0x118,8)!=(title | (0xe<<32)):raise ValueError('업데이트 Title ID 불일치')
+    update_sections={'--exh':w/'update_exh.bin','--exefs':w/'update_exefs.bin'}
+    if ctr_u(h,0x1b4):update_sections['--romfs']=w/'update_romfs.bin'
+    args=[a for kv in update_sections.items() for a in (kv[0],kv[1].name)]
+    ctr_run(tool,['-xvtf','cxi',upd.name,*args],w,update_sections.values())
+    exh=update_sections['--exh'].read_bytes()
+    if len(exh)!=0x800 or ctr_u(exh,0x200,8)!=title:raise ValueError('업데이트 ExHeader의 본편 Program ID 불일치')
+    entries=ctr_exefs_entries(sections['--exefs']);patch=ctr_exefs_entries(update_sections['--exefs'])
+    # The update code and ExHeader must be from the same revision. Preserve compressed bytes.
+    if b'.code' not in patch:raise ValueError('실행 코드가 없는 업데이트는 현재 지원하지 않습니다.')
+    entries.update(patch);ctr_write_exefs(sections['--exefs'],entries)
+    sections['--exh'].write_bytes(exh)
+    if '--romfs' in update_sections:
+        base=w/'merged_romfs';overlay=w/'update_romfs';base.mkdir();overlay.mkdir()
+        if '--romfs' in sections:ctr_run(tool,['-xvtf','romfs',sections['--romfs'].name,'--romfs-dir',base.name],w,[base])
+        ctr_run(tool,['-xvtf','romfs',update_sections['--romfs'].name,'--romfs-dir',overlay.name],w,[overlay])
+        for p in regular_files(overlay):
+            dst=base/p.relative_to(overlay)
+            if not inside(dst,base):raise ValueError('잘못된 업데이트 내부 경로')
+            dst.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(p,dst)
+        target=sections.setdefault('--romfs',w/'romfs.bin')
+        target.unlink(missing_ok=True)
+        ctr_run(tool,['-cvtf','romfs',target.name,'--romfs-dir',base.name],w,[target])
+
+
+def extract_dolphin_archive(archive,folder):
+    try:import py7zr
+    except ImportError:raise ValueError('7z 압축 해제 모듈이 누락되었습니다. 프로그램을 종료하고 다시 실행하세요.')
+    try:
+        with py7zr.SevenZipFile(archive,'r') as z:
+            for name in z.getnames():
+                ctr_patch_path(name)
+            z.extractall(path=folder)
+    except Exception as e:raise ValueError('공식 Dolphin 7z 압축 해제 실패: '+str(e)) from e

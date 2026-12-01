@@ -278,4 +278,29 @@ class Tests(unittest.TestCase):
         self.assertEqual(digest(p,progress=lambda *args:events.append(args)),hashlib.sha256(p.read_bytes()).hexdigest())
         self.assertEqual(events[0][1:],(0,p.stat().st_size));self.assertEqual(events[-1][1:],(p.stat().st_size,p.stat().st_size))
         self.assertTrue(all(a[1]<=b[1] for a,b in zip(events,events[1:])))
+    def test_update_role_and_priority(self):
+        from unittest.mock import patch
+        g=self.s.create('game','3DS 테스트',self.series,2015,'3DS')
+        p=self.base/'base.3ds';p.write_bytes(b'base')
+        u=self.base/'update.cia';u.write_bytes(b'update')
+        self.s.import_bundle(g,'original',[p],'일본')
+        with patch('core.ctr_update_info',return_value=(0x0004000e01234500,16)):
+            self.s.import_bundle(g,'update',[u])
+        b=self.s.bundles(g,'original')[0];up=self.s.bundles(g,'update')[0]
+        def rebuild(src,patches,root,out,**kwargs):out.write_bytes(b'updated')
+        with patch('core.ctr_update_info',return_value=(0x0004000e01234500,16)),patch('core.ctr_rebuild',side_effect=rebuild):
+            bid=self.s.apply_ctr_update(g,b['id'],up['id'])
+        selected=self.s.patch_sources(g);self.assertEqual([x['id'] for x in selected],[bid])
+        self.assertEqual(self.s.bundle_files(selected[0])[0].name,'3DS 테스트 일본판 업데이트 적용.3ds')
+        self.assertEqual(p.read_bytes(),b'base');self.assertEqual(u.read_bytes(),b'update')
+        self.s.trash(selected[0]);self.assertEqual(self.s.patch_sources(g)[0]['id'],b['id'])
+    def test_exefs_merge(self):
+        p=self.base/'exefs.bin';entries={b'.code':b'newcode',b'icon':b'icon'}
+        ctr_write_exefs(p,entries);self.assertEqual(ctr_exefs_entries(p),entries)
+    def test_lzma_extraction(self):
+        import py7zr
+        p=self.base/'fixture.bin';p.write_bytes(b'fixture'*100)
+        archive=self.base/'archive.7z'
+        with py7zr.SevenZipFile(archive,'w',filters=[{'id':py7zr.FILTER_LZMA}]) as z:z.write(p,'fixture.bin')
+        out=self.base/'extracted';out.mkdir();extract_dolphin_archive(archive,out);self.assertEqual((out/'fixture.bin').read_bytes(),p.read_bytes())
 if __name__=='__main__':unittest.main(verbosity=2)

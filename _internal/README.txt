@@ -1,4 +1,4 @@
-Game Archive v0.6.3 | Windows 10/11 x64 development preview
+Game Archive v0.7.0 | Windows 10/11 x64 development preview
 GitHub: https://github.com/Propeex/Game-Archive
 Releases: https://github.com/Propeex/Game-Archive/releases
 
@@ -80,3 +80,10 @@ Xdelta: https://github.com/jmacd/xdelta/releases/tag/v3.2.2 (Apache-2.0 및 업�
 - 원본 SHA-256, DolphinTool 다운로드/검증/압축 해제, 변환, 결과 SHA-256, 라이브러리 등록을 구분. 변환 진행률은 ISO 출력 파일 크기 기반 추정치이며 검증 완료 전 작업 완료로 표시하지 않는다.
 - 해시 계산 읽기 버퍼를 4 MiB로 변경. 기존 무스크럽 변환, 검증, 중복 검사 및 원본 보존 유지. 실제 대용량 상용 게임의 속도 향상은 측정하지 않음.
 - 크기를 알 수 없는 단계는 퍼센트 대신 동작 중 표시. 다른 파일 등록 작업에도 단계 표시 적용.
+
+## Game Archive v0.7.0
+
+- 3DS 업데이트 탭 추가: 복호화된 단일 콘텐츠 본편 업데이트 CIA 등록, Title ID 대조, RomFS/ExeFS 병합 및 ExHeader 적용. 원본은 유지하며 원본 탭에 게임명 지역판 업데이트 적용 파일 등록.
+- 한글판 생성 시 업데이트 적용판을 우선 사용. 여러 적용판은 선택 가능. 업데이트 및 원본을 별도 보존.
+- Dolphin 7z 압축 해제에서 Windows tar의 LZMA 미지원 오류 해결: py7zr 사용. 기존 캐시 재사용, 최초 실행에 의존성 설치.
+- 제한: 암호화된 CIA, DLC, 다중 콘텐츠 업데이트, 실행 코드 없는 업데이트는 미지원. 합성 데이터 CI 검증과 실제 게임 구동은 구분.
