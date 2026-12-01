@@ -82,3 +82,5 @@
 - 한글판 생성 시 업데이트 적용판을 우선 사용. 여러 적용판은 선택 가능. 업데이트 및 원본을 별도 보존.
 - Dolphin 7z 압축 해제에서 Windows tar의 LZMA 미지원 오류 해결: py7zr 사용. 기존 캐시 재사용, 최초 실행에 의존성 설치.
 - 제한: 암호화된 CIA, DLC, 다중 콘텐츠 업데이트, 실행 코드 없는 업데이트는 미지원. 합성 데이터 CI 검증과 실제 게임 구동은 구분.
+
+- v0.7.0 배포 완료: 릴리스 소스 커밋 9c5565b4edd812fef0863f407151289d1d9b3096. Windows CI 49개 통과, 실제 도구를 이용한 합성 3DS 업데이트 병합/한글패치 연계, LZMA 및 RVZ 왕복 변환 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46711183443) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.7.0). 실제 사용자 환경은 미검증.

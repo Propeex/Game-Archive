@@ -1,6 +1,7 @@
 # Changelog
 
-## 0.7.0 — 배포 검증 진행 중
+## 0.7.0 — 2026-12-02 (GitHub 배포 완료)
+- Windows CI 자동 테스트 49개 통과. 실제 도구를 사용한 합성 3DS 업데이트 병합 및 이어지는 한글패치 재구성, LZMA 압축 해제 및 Dolphin RVZ 왕복 변환 검증 성공. 첫 배포 HTTP 403 이후 두 번째 실행에서 릴리스 생성 및 ZIP/체크섬 업로드 성공. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46711183443) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.7.0). 상용 게임 구동 및 사용자 PC의 업데이트 설치는 미검증.
 - 3DS 업데이트 탭 추가: 복호화된 단일 콘텐츠 본편 업데이트 CIA 등록, Title ID 대조, RomFS/ExeFS 병합 및 ExHeader 적용. 원본은 유지하며 원본 탭에 게임명 지역판 업데이트 적용 파일 등록.
 - 한글판 생성 시 업데이트 적용판을 우선 사용. 여러 적용판은 선택 가능. 업데이트 및 원본을 별도 보존.
 - Dolphin 7z 압축 해제에서 Windows tar의 LZMA 미지원 오류 해결: py7zr 사용. 기존 캐시 재사용, 최초 실행에 의존성 설치.
