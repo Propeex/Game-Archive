@@ -469,6 +469,40 @@ class Store(Archive):
         src=self.bundle_root(b); dst=self.root/'Trash'/b['id']; dst.parent.mkdir(exist_ok=True)
         if src.exists():src.rename(dst)
         with self.db:self.db.execute('UPDATE bundles SET deleted=1 WHERE id=?',(b['id'],))
+    def empty_trash(self):
+        # Only the program's Trash folder, never Library, BIOS, or separately
+        # archived deleted nodes. Do not follow directory junctions/symlinks.
+        root=self.root/'Trash'
+        def reparse(p):
+            st=p.lstat()
+            return p.is_symlink() or bool(getattr(st,'st_file_attributes',0)&0x400)
+        if os.path.lexists(root) and (reparse(root) or not root.is_dir()):
+            raise ValueError('휴지통 경로가 일반 폴더가 아닙니다.')
+        active={str(b['id']).casefold() for b in self.bundles()}
+        entries=list(root.iterdir()) if root.is_dir() else []
+        if any(p.name.casefold() in active for p in entries):
+            raise ValueError('휴지통에 활성 파일 ID와 충돌하는 항목이 있습니다. 삭제를 중단했습니다.')
+        deleted={str(b['id']):b for b in self.bundles(deleted=1)}
+        if any(not re.fullmatch('[a-fA-F0-9]{32}',i) for i in deleted):
+            raise ValueError('휴지통 기록의 파일 ID가 올바르지 않습니다.')
+        failures=[];total=len(entries);progress=getattr(self,'progress',None)
+        report_progress(progress,'휴지통 비우는 중',0,total)
+        for n,p in enumerate(entries,1):
+            try:
+                if p.is_symlink():p.unlink()
+                elif reparse(p):
+                    if p.is_dir():p.rmdir()
+                    else:p.unlink()
+                elif p.is_dir():shutil.rmtree(p)
+                else:p.unlink()
+            except OSError as e:failures.append(f'{p.name}: {e}')
+            report_progress(progress,'휴지통 비우는 중',n,total)
+        # Remove only deleted records whose files no longer exist. Preserve
+        # records of any failed or partially deleted bundle for a retry.
+        with self.db:
+            self.db.executemany('DELETE FROM bundles WHERE deleted=1 AND id=?',
+                [(i,) for i in deleted if not os.path.lexists(root/i)])
+        if failures:raise ValueError('일부 휴지통 항목을 삭제하지 못했습니다. 남은 파일은 다시 시도하세요.\n'+'\n'.join(failures[:5]))
     def untrash(self,b):
         src=self.bundle_root(b); dst=self.role_path(b['node'],b['role'])/b['id']; dst.parent.mkdir(parents=True,exist_ok=True)
         if not src.exists() or dst.exists():raise ValueError('복원할 파일이 없거나 대상이 존재합니다.')

@@ -722,7 +722,15 @@ class Main(QMainWindow):
                     else:self.store.restore_bios(bios[i-len(rows)]);bios.pop(i-len(rows))
                     ls.takeItem(i)
                 except Exception as e:self.error(e)
-        l.addWidget(button('선택 파일 복원',restore));d.exec();self.refresh(self.selected)
+        def empty():
+            if self.job:return
+            if self.manual_session:
+                self.error('CIA 수동 편집을 완료하거나 취소한 뒤 휴지통을 비우세요.');return
+            if QMessageBox.question(d,'휴지통 비우기','휴지통의 모든 게임 파일과 BIOS를 영구 삭제할까요?\n복구할 수 없습니다. 현재 보관 중인 게임 및 별도 보관된 삭제 항목은 유지됩니다.',QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
+            d.accept()
+            self.run(lambda store:store.empty_trash(),'휴지통 비우는 중…')
+        bar=QHBoxLayout();bar.addWidget(button('선택 파일 복원',restore));bar.addStretch();bar.addWidget(button('휴지통 비우기',empty));l.addLayout(bar);d.exec()
+        if not self.job:self.refresh(self.selected)
     def migrate(self):
         p,_=QFileDialog.getOpenFileName(self,'v0.1 보관소의 archive.sqlite3 선택','','SQLite (*.sqlite3)')
         if p:self.run(lambda s:s.migrate_legacy(p))

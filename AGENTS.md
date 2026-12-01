@@ -61,3 +61,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.7: ctr_pack_cia 공통 사용, makerom -ver 및 dense 임시 슬롯 후 원래 번호 복원. ctr_restore_cia_indexes는 검증된 로컬 생성 CIA만 대상으로 헤더/TMD/티켓 권한 재구성, 사용자 데이터 수정 금지. 실제 게임 테스트와 합성 테스트 구분.
 
 - v0.9.8: game_color(status,recommended,rom_required)에서 ROM 면제 파란색 최우선. 메인 트리의 원작/관련판 및 관련 작품 목록에 적용.
+
+- v0.9.9: Store.empty_trash()는 Trash만 영구 삭제, 활성 Library/BIOS 및 별도 _보관된_삭제파일 보존. 사용자 확인 필수, 실패한 기록 유지.

@@ -21,6 +21,22 @@ class Tests(unittest.TestCase):
             (d/f'Disc{i}.bin').write_bytes(bytes([i])*20);(d/f'Disc{i}.cue').write_text(f'FILE Disc{i}.bin BINARY\n  TRACK 01 MODE1/2352\n')
         (d/'game.m3u').write_text('Disc1.cue\nDisc2.cue\n');self.s.import_bundle(g,'original',[d/'game.m3u'],'일본');b=self.s.bundles(g)[0];self.assertEqual(len(self.s.bundle_files(b)),5);self.assertEqual(self.s.status(b,True),2);self.s.update(g,name='디스크 변경');b=self.s.bundles(g)[0];self.assertEqual(self.s.status(b,True),2)
         self.s.bundle_files(b)[0].unlink();self.assertEqual(self.s.status(b),1)
+    def test_empty_trash(self):
+        self.s.import_bundle(self.game,'original',[self.src],'일본')
+        first=self.s.bundles(self.game)[0];self.s.trash(first)
+        self.s.import_bundle(self.game,'original',[self.src],'일본')
+        active=self.s.bundles(self.game)[0];active_path=self.s.bundle_files(active)[0]
+        bios=self.s.root/'Trash'/'BIOS'/'GBA'/'fixture';bios.mkdir(parents=True);(bios/'bios.bin').write_bytes(b'test')
+        protected=self.s.root/'_보관된_삭제파일';protected.mkdir(exist_ok=True);(protected/'keep.bin').write_bytes(b'keep')
+        self.s.empty_trash()
+        self.assertFalse(self.s.bundles(deleted=1))
+        self.assertEqual(list((self.s.root/'Trash').iterdir()),[])
+        self.assertTrue(active_path.is_file());self.assertTrue((protected/'keep.bin').is_file())
+        self.assertEqual(self.s.bundles(self.game)[0]['id'],active['id'])
+        self.s.empty_trash()
+        conflict=self.s.root/'Trash'/active['id'];conflict.mkdir()
+        with self.assertRaises(ValueError):self.s.empty_trash()
+        self.assertTrue(active_path.is_file());self.assertTrue(conflict.exists())
     def test_trash(self):
         self.s.import_bundle(self.game,'original',[self.src],'일본');b=self.s.bundles(self.game)[0];self.s.trash(b);self.assertFalse(self.s.bundles(self.game));self.s.untrash(self.s.bundles(deleted=1)[0]);self.assertEqual(self.s.collect(self.game),2)
     def test_patch(self):

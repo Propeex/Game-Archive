@@ -1,4 +1,4 @@
-Game Archive v0.9.8 | Windows 10/11 x64 development preview
+Game Archive v0.9.9 | Windows 10/11 x64 development preview
 GitHub: https://github.com/Propeex/Game-Archive
 Releases: https://github.com/Propeex/Game-Archive/releases
 
@@ -153,3 +153,6 @@ Xdelta: https://github.com/jmacd/xdelta/releases/tag/v3.2.2 (Apache-2.0 및 업�
 - 오류 메시지에서 콘텐츠 번호 불일치와 버전 불일치 분리, 기대값/생성값 표시. 기존 데이터 보존. 메트로이드 프라임 페더레이션 포스 일본판 실제 파일 미검증; 합성 비연속 콘텐츠/비영(非零) 메이저 버전으로 회귀 테스트.
 
 - ‘롬 필요 없음’ 지정 게임은 메인 트리 및 관련 작품 목록에서 파란색(#79adff)으로 표시. 추천/수집 상태 색보다 우선하며 추천 별 및 수집 상태 아이콘은 유지. 체크 해제 시 기존 색상 복원. PC 자동 ROM 면제에도 적용.
+
+- 휴지통 창에 '휴지통 비우기' 추가. 확인 후 게임 파일 및 BIOS 휴지통의 파일과 삭제된 번들 기록만 영구 삭제. 현재 Library/BIOS 및 별도 '_보관된_삭제파일'은 유지. 링크/접합점 보호, 활성 ID 충돌 시 중단, 일부 삭제 실패 시 남은 기록 보존. 작업은 백그라운드 Job에서 실행.
+- v0.9.8의 ROM 면제 파란색 표시 유지 (추천 별과 상태 아이콘 유지).
