@@ -232,6 +232,9 @@ class Tests(unittest.TestCase):
             ctr_pack_cia(engines['makerom'],w,sparse,{0:source,2:extra,1025:extra},{0:0x1000,2:0x1002,1025:0x1003},sparse_version)
             sparse_parts,actual_ver=ctr_cia_parts(sparse)
             self.assertEqual(set(sparse_parts),{0,2,1025});self.assertEqual(actual_ver,sparse_version)
+            # Explicitly confirm ticket and TMD share the complete version.
+            header=ctr_read(sparse,0,0x2020);ticket_off=ctr_align(ctr_align(0x2020)+ctr_u(header,8))
+            self.assertEqual(ctr_u(ctr_read(sparse,ticket_off,ctr_u(header,12)),0x1e6,2,'big'),sparse_version)
             with self.assertRaisesRegex(ValueError,'CIA 버전 검증 실패'):ctr_verify_rebuilt_cia(sparse,{0:source,2:extra,1025:extra},0)
             with self.assertRaisesRegex(ValueError,'CIA 콘텐츠 번호 검증 실패'):ctr_verify_rebuilt_cia(sparse,{0:source,2:extra},sparse_version)
             # Exercise full update-to-CIA path with a nonzero major revision.

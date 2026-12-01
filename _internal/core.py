@@ -978,10 +978,38 @@ def ctr_pack_cia(makerom,work,result,parts,ids,version):
         rel=os.path.relpath(p,work)
         cmd+=['-content',f'{rel}:{j}:0x{dense_ids[j]:08x}']
     ctr_run(makerom,cmd,work,[packed])
+    # The pinned Windows makerom binary can silently drop version bits.
+    # Verify every generated payload against the expected content before
+    # correcting the unsigned local TMD/ticket version fields.
+    _,native_version=ctr_cia_parts(packed)
+    ctr_verify_rebuilt_cia(packed,dense,native_version,dense_ids)
+    ctr_fix_local_cia_version(packed,native_version,version)
     ctr_verify_rebuilt_cia(packed,dense,version,dense_ids)
     if sparse:
         ctr_restore_cia_indexes(packed,result,indexes,version)
         ctr_verify_rebuilt_cia(result,parts,version,ids)
+
+def ctr_fix_local_cia_version(path,native_version,version):
+    # Only called on freshly generated, payload-verified plaintext output.
+    # Never modify the source game or claim the changed metadata is signed.
+    if not 0<=version<=65535:raise ValueError('CIA 버전 범위 오류')
+    h=ctr_read(path,0,0x2020);tikoff=ctr_align(ctr_align(0x2020)+ctr_u(h,8));tmdoff=ctr_align(tikoff+ctr_u(h,12))
+    tik=bytearray(ctr_read(path,tikoff,ctr_u(h,12)));tmd=bytearray(ctr_read(path,tmdoff,ctr_u(h,16)))
+    if len(tik)<0x2a4 or len(tmd)<0x140+0x9c4 or ctr_u(tik,0,4,'big')!=0x10004 or ctr_u(tmd,0,4,'big')!=0x10004:
+        raise ValueError('지원하지 않는 재조립 CIA 버전 메타데이터')
+    if ctr_u(tmd,0x18c,8,'big')!=ctr_u(tik,0x1dc,8,'big'):
+        raise ValueError('CIA 생성 티켓과 TMD Title ID 불일치')
+    if ctr_u(tmd,0x1dc,2,'big')!=native_version:
+        raise ValueError('CIA 생성 TMD 버전 불일치')
+    if native_version==version and ctr_u(tik,0x1e6,2,'big')==version:return
+    encoded=version.to_bytes(2,'big')
+    tik[0x1e6:0x1e8]=encoded;tmd[0x1dc:0x1de]=encoded
+    tik[4:0x140]=bytes(0x13c);tmd[4:0x140]=bytes(0x13c)
+    with Path(path).open('r+b') as f:
+        f.seek(tikoff);f.write(tik);f.seek(tmdoff);f.write(tmd)
+    _,verified=ctr_cia_parts(path)
+    if verified!=version or ctr_u(ctr_read(path,tikoff,ctr_u(h,12)),0x1e6,2,'big')!=version:
+        raise ValueError(f'CIA 버전 보정 검증 실패: 필요 {version}, 생성 {verified}')
 
 def ctr_restore_cia_indexes(source,result,indexes,version):
     # Rebuild metadata only for a verified, plaintext, locally generated CIA.
