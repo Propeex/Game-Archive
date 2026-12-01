@@ -390,15 +390,35 @@ class Main(QMainWindow):
         for b in bases:a.addItem(self.store.bundle_files(b)[0].name,b['id'])
         for b in updates:
             p=self.store.bundle_files(b)[0]
-            try:_,v=ctr_update_info(p)
-            except ValueError:continue
-            u.addItem(p.name+f' · v{v}',b['id'])
+            try:_,v,mode=ctr_update_metadata(p)
+            except (ValueError,OSError):continue
+            u.addItem(p.name+f' · v{v}'+(' · 암호화' if mode!='plain' else ''),b['id'])
         if not u.count():return self.error('지원되는 업데이트 CIA가 없습니다.')
         f.addRow('원본',a);f.addRow('업데이트',u)
-        note=QLabel('본편과 동일한 Title ID의 복호화된 업데이트 CIA만 지원합니다. 원본은 보존되며 결과는 원본 탭에 등록합니다.');note.setWordWrap(True);f.addRow(note)
+        note=QLabel('암호화된 CIA는 본인이 보유한 해당 게임의 AES 키가 필요합니다. 키는 이번 작업에만 사용하며 저장하지 않습니다. 본편은 복호화된 파일이어야 합니다.');note.setWordWrap(True);f.addRow(note)
+        fields={}
+        for key,label in [('title','복호화된 Title Key'),('common','Common Normal Key (대체)'),('primary','NCCH Primary Normal Key'),('secondary','NCCH Secondary Normal Key')]:
+            field=QLineEdit();field.setEchoMode(QLineEdit.EchoMode.Password);field.setPlaceholderText('필요한 경우 · 32자리 16진수');fields[key]=field;f.addRow(label,field)
+        def key_visibility():
+            selected=next(b for b in updates if b['id']==u.currentData())
+            try:_,_,mode=ctr_update_metadata(self.store.bundle_files(selected)[0])
+            except (ValueError,OSError):mode='cia'
+            for key,field in fields.items():field.setEnabled(mode!='plain' and (mode=='cia' or key in ('primary','secondary')))
+        u.currentIndexChanged.connect(key_visibility);key_visibility()
         if d.exec()!=QDialog.DialogCode.Accepted:return
-        base,update=a.currentData(),u.currentData();self.tab='original'
-        self.run(lambda s:s.apply_ctr_update(id,base,update),'3DS 업데이트 적용 중…')
+        base,update=a.currentData(),u.currentData()
+        selected=next(b for b in updates if b['id']==update)
+        _,_,mode=ctr_update_metadata(self.store.bundle_files(selected)[0])
+        keys={k:w.text().strip() for k,w in fields.items() if w.isEnabled() and w.text().strip()} if mode!='plain' else None
+        for field in fields.values():field.clear()
+        if keys is not None:
+            try:
+                for k,v in keys.items():ctr_key(v,k)
+                if mode=='cia' and not (keys.get('title') or keys.get('common')):raise ValueError('Title Key 또는 Common Normal Key가 필요합니다.')
+                if mode=='ncch' and not keys.get('primary'):raise ValueError('NCCH Primary Normal Key가 필요합니다.')
+            except ValueError as e:return self.error(e)
+        self.tab='original'
+        self.run(lambda s:s.apply_ctr_update(id,base,update,keys),'3DS 업데이트 적용 중…')
     def patch_3ds(self,id):
         sources=[p for b in self.store.patch_sources(id) for p in self.store.bundle_files(b) if p.suffix.lower() in CTR_SOURCE_SUFFIXES]
         bundles=[b for b in self.store.active_patches(id) if self.store.status(b)==2 and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in self.store.bundle_files(b))]

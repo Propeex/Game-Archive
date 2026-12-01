@@ -480,3 +480,6 @@ BIOS collection policy: https://docs.libretro.com/library/beetle_psx/ (regional 
 
 https://www.3dbrew.org/wiki/Title_list/Patches
 https://github.com/miurahr/py7zr
+
+CIA/Ticket/NCCH format: https://3dbrew.org/wiki/CIA ; https://3dbrew.org/wiki/Ticket ; https://3dbrew.org/wiki/NCCH
+AES implementation: https://github.com/Legrandin/pycryptodome

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1 — 배포 검증 진행 중
+- 암호화된 단일 콘텐츠 3DS 업데이트 CIA도 업데이트 탭에 등록 가능. 등록 시 TMD의 Title ID/버전 및 콘텐츠 범위를 검사하며 암호화된 상태 자체로 거부하지 않는다.
+- 적용 시 사용자가 직접 보유한 해당 타이틀의 복호화된 Title Key 또는 티켓에 대응하는 Common Normal Key를 입력하면 CIA 콘텐츠 복호화 및 TMD SHA-256 확인. 내부 NCCH가 암호화된 경우 해당 콘텐츠의 Primary/Secondary Normal Key 입력 필요.
+- 키는 작업 중 메모리에서만 사용, DB/로그/배포본에 저장하지 않음. 키 내장, 키 검색 또는 다운로드 없음. 원본 CIA 보존, 임시 복호화 파일은 작업 후 제거.
+- NCCH ExHeader/ExeFS/ROMFS superblock 해시 검증 후 기존 업데이트 병합 및 한글패치 연계. 잘못된 키는 작업 중단.
+- 기존 복호화된 본편과 단일 콘텐츠 업데이트 지원 유지. 다중 콘텐츠, DLC, 암호화된 본편, 키 자동 도출 및 실제 상용 게임 호환성은 미지원/미검증. 임시 복호화 CIA는 공식 서명된 설치 파일이 아님.
+
 ## 0.7.0 — 2026-12-02 (GitHub 배포 완료)
 - Windows CI 자동 테스트 49개 통과. 실제 도구를 사용한 합성 3DS 업데이트 병합 및 이어지는 한글패치 재구성, LZMA 압축 해제 및 Dolphin RVZ 왕복 변환 검증 성공. 첫 배포 HTTP 403 이후 두 번째 실행에서 릴리스 생성 및 ZIP/체크섬 업로드 성공. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46711183443) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.7.0). 상용 게임 구동 및 사용자 PC의 업데이트 설치는 미검증.
 - 3DS 업데이트 탭 추가: 복호화된 단일 콘텐츠 본편 업데이트 CIA 등록, Title ID 대조, RomFS/ExeFS 병합 및 ExHeader 적용. 원본은 유지하며 원본 탭에 게임명 지역판 업데이트 적용 파일 등록.

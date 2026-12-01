@@ -219,6 +219,49 @@ class Tests(unittest.TestCase):
         # Ensure updated output remains compatible with the existing translation pipeline.
         translated=w/'updated_translated.3ds';ctr_rebuild(updated,[patch],w,translated,output_kind='3ds')
         self.assertTrue(translated.is_file())
+        # Encrypt the synthetic update's outer CIA layer with a random test-only key.
+        from Crypto.Cipher import AES
+        key=os.urandom(16)
+        enc=w/'encrypted.cia';raw=bytearray(update_cia.read_bytes())
+        _,_,records=ctr_cia_parts(update_cia,update=True,metadata_only=True)
+        off,n,flags,expected,record=records[0]
+        raw[off:off+n]=AES.new(key,AES.MODE_CBC,b'\0'*16).encrypt(raw[off:off+n])
+        raw[record+6:record+8]=(flags|1).to_bytes(2,'big');enc.write_bytes(raw)
+        self.assertEqual(ctr_update_metadata(enc),(utitle,16,'cia'))
+        original_hash=digest(enc)
+        game=self.s.create('game','암호화 업데이트',self.series,2015,'3DS')
+        self.s.import_bundle(game,'update',[enc])
+        bad=w/'badkey.cia'
+        with self.assertRaises(ValueError):ctr_prepare_update(enc,bad,{'title':b'\0'*16})
+        self.assertFalse(bad.exists());self.assertEqual(digest(enc),original_hash)
+        plain=w/'decoded.cia';ctr_prepare_update(enc,plain,{'title':key})
+        self.assertEqual(ctr_update_info(plain),(utitle,16))
+        self.assertEqual(ctr_read(plain,off,n),ctr_read(update_cia,off,n))
+        enc_result=w/'encrypted_updated.3ds';ctr_rebuild(cci,[],w,enc_result,output_kind='3ds',update=plain)
+        self.assertTrue(enc_result.is_file());self.assertEqual(digest(enc),original_hash)
+        # Test a separately encrypted NCCH with primary/secondary normal keys.
+        primary=os.urandom(16);secondary=os.urandom(16)
+        inner=w/'inner.cia';shutil.copy2(update_cia,inner)
+        nh,_=ctr_ncch_header(inner,off,n);unit=512<<nh[0x18e]
+        exoff=ctr_u(nh,0x1a0)*unit;exsize=ctr_u(nh,0x1a4)*unit;ro=ctr_u(nh,0x1b0)*unit;rs=ctr_u(nh,0x1b4)*unit
+        eh=ctr_read(inner,off+exoff,512)
+        with inner.open('r+b') as f:
+            ctr_transform_range(f,off+0x200,0x800,primary,ctr_ncch_counter(nh,1,0x200))
+            for i in range(10):
+                if not eh[16*i:16*i+8].strip(b'\0'):continue
+                start=512+ctr_u(eh,16*i+8);size=ctr_u(eh,16*i+12)
+                ctr_transform_range(f,off+exoff+start,size,secondary,ctr_ncch_counter(nh,2,exoff),start)
+            ctr_transform_range(f,off+exoff,512,primary,ctr_ncch_counter(nh,2,exoff))
+            ctr_transform_range(f,off+ro,rs,secondary,ctr_ncch_counter(nh,3,ro))
+            f.seek(off+0x18b);f.write(b'\x01');f.seek(off+0x18f);f.write(bytes([nh[0x18f]&~4]))
+        self.assertEqual(ctr_update_metadata(inner),(utitle,16,'ncch'))
+        decoded=w/'inner_decoded.cia';ctr_prepare_update(inner,decoded,{'primary':primary,'secondary':secondary})
+        self.assertEqual(ctr_update_info(decoded),(utitle,16))
+        self.assertEqual(ctr_range_hash(decoded,off+ro,rs),ctr_range_hash(update_cia,off+ro,rs))
+        failed=w/'inner_wrong.cia'
+        with self.assertRaises(ValueError):ctr_prepare_update(inner,failed,{'primary':primary,'secondary':b'\0'*16})
+        self.assertFalse(failed.exists())
+
 
     def test_wii_rvz_import(self):
         from unittest.mock import patch
@@ -315,7 +358,7 @@ class Tests(unittest.TestCase):
         p=self.base/'base.3ds';p.write_bytes(b'base')
         u=self.base/'update.cia';u.write_bytes(b'update')
         self.s.import_bundle(g,'original',[p],'일본')
-        with patch('core.ctr_update_info',return_value=(0x0004000e01234500,16)):
+        with patch('core.ctr_update_metadata',return_value=(0x0004000e01234500,16,'plain')):
             self.s.import_bundle(g,'update',[u])
         b=self.s.bundles(g,'original')[0];up=self.s.bundles(g,'update')[0]
         def rebuild(src,patches,root,out,**kwargs):out.write_bytes(b'updated')

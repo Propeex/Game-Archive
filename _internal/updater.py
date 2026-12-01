@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request, zipfile
 REPO='Propeex/Game-Archive'
-VERSION='0.7.0'
+VERSION='0.7.1'
 ASSET='Game_Archive_Windows.zip'
 FILES={'app.py','core.py','legacy.py','platforms.py','updater.py','launch_app.pyw','requirements.txt','Setup.bat','archive.ico','settings.svg','trash.svg','chevron-right.svg','chevron-down.svg','plus.svg','link.svg','unlink.svg','README.txt','SOURCES.txt'}
 ALLOWED={'_internal/'+x for x in FILES}|{'Game Archive.exe'}

@@ -258,13 +258,18 @@ class Store(Archive):
             if prefer_updated and updated:return updated
             if not prefer_updated:return [b for b in rows if not self.is_updated(b)]
         return rows
-    def apply_ctr_update(self,id,base_id,update_id):
+    def apply_ctr_update(self,id,base_id,update_id,keys=None):
         base=next((b for b in self.patch_sources(id,False) if b['id']==base_id),None)
         update=next((b for b in self.bundles(id,'update') if b['id']==update_id and self.status(b)==2),None)
         if not base or not update or len(self.bundle_files(update))!=1:raise ValueError('원본 또는 업데이트 파일이 누락되었습니다.')
         src=self.bundle_files(base)[0];upd=self.bundle_files(update)[0]
-        title,version=ctr_update_info(upd)
+        if keys is None: title,version=ctr_update_info(upd)
+        else: title,version,_=ctr_update_metadata(upd)
         with tempfile.TemporaryDirectory(prefix='GameArchiveUpdateROM-') as t:
+            if keys is not None:
+                report_progress(getattr(self,'progress',None),'업데이트 CIA 복호화 및 검증 중')
+                decoded=Path(t)/'decrypted.cia'
+                ctr_prepare_update(upd,decoded,keys,getattr(self,'progress',None));upd=decoded
             kind='3ds' if src.suffix.lower() in ('.3ds','.cci') else src.suffix.lower()[1:]
             out=Path(t)/('result.'+kind)
             report_progress(getattr(self,'progress',None),'3DS 업데이트 병합 및 검증 중')
@@ -382,8 +387,8 @@ class Store(Archive):
                 plan={Path(source.name)/k:v for k,v in plan.items()}
         if code=='PC':raise ValueError('PC는 정보만 등록합니다.')
         if role=='update':
-            if code!='3DS' or len(plan)!=1 or next(iter(plan.values())).suffix.lower()!='.cia':raise ValueError('복호화된 3DS 업데이트 CIA 한 개를 등록하세요.')
-            ctr_update_info(next(iter(plan.values())))
+            if code!='3DS' or len(plan)!=1 or next(iter(plan.values())).suffix.lower()!='.cia':raise ValueError('3DS 업데이트 CIA 한 개를 등록하세요.')
+            ctr_update_metadata(next(iter(plan.values())))
         if applied_update is not None and (code!='3DS' or role!='original' or len(plan)!=1):raise ValueError('잘못된 업데이트 적용판')
         # Incomplete descriptor sets are not silently treated as complete.
         if warnings: raise ValueError('연결 파일 누락: '+'; '.join(warnings[:5]))
@@ -654,7 +659,7 @@ def ctr_ncsd_parts(path):
     if 0 not in parts:raise ValueError('본편 파티션이 없습니다.')
     return parts
 
-def ctr_cia_parts(path,update=False):
+def ctr_cia_parts(path,update=False,metadata_only=False):
     h=ctr_read(path,0,0x2020)
     if ctr_u(h,0)!=0x2020:raise ValueError('지원하지 않는 CIA 헤더')
     cert,ticket,tmd_size=(ctr_u(h,p) for p in (8,12,16))
@@ -665,17 +670,20 @@ def ctr_cia_parts(path,update=False):
     if body is None or body+0x9c4>len(tmd):raise ValueError('지원하지 않는 CIA TMD')
     count=ctr_u(tmd,body+0x9e,2,'big')
     if not 1<=count<=64 or body+0x9c4+count*0x30>len(tmd):raise ValueError('지원하지 않는 CIA 콘텐츠 수')
-    offset=ctr_align(tmd_offset+tmd_size);start=offset;end=Path(path).stat().st_size;parts={}
+    offset=ctr_align(tmd_offset+tmd_size);start=offset;end=Path(path).stat().st_size;parts={};records={}
     title=ctr_u(tmd,body+0x4c,8,'big')
     if title>>32!=(0x0004000e if update else 0x00040000):raise ValueError('3DS 게임 업데이트 CIA가 아닙니다.' if update else '본편 게임 CIA만 지원합니다. 업데이트/DLC/시스템 CIA는 제외됩니다.')
     for i in range(count):
         r=body+0x9c4+i*0x30
         cid=ctr_u(tmd,r,4,'big');idx=ctr_u(tmd,r+4,2,'big');flags=ctr_u(tmd,r+6,2,'big');size=ctr_u(tmd,r+8,8,'big')
         if not h[0x20+idx//8]&(0x80>>(idx%8)):raise ValueError('일부 콘텐츠가 빠진 CIA는 지원하지 않습니다.')
-        if flags&1:raise ValueError('복호화된 CIA만 지원합니다. 암호화된 콘텐츠입니다.')
+        if flags&1 and not metadata_only:raise ValueError('복호화된 CIA만 지원합니다. 암호화된 콘텐츠입니다.')
         if idx in parts or size<=0 or offset+size>end:raise ValueError('잘못된 CIA 콘텐츠 범위')
-        ctr_ncch_header(path,offset,size,plaintext=True);parts[idx]=(offset,size,cid);offset=ctr_align(offset+size)
+        if not metadata_only:ctr_ncch_header(path,offset,size,plaintext=True)
+        records[idx]=(offset,size,flags,tmd[r+16:r+48],tmd_offset+r)
+        parts[idx]=(offset,size,cid);offset=ctr_align(offset+size)
     if 0 not in parts:raise ValueError('CIA 본편 콘텐츠가 없습니다.')
+    if metadata_only:return title,ctr_u(tmd,body+0x9c,2,'big'),records
     main=ctr_read(path,parts[0][0],0x200)
     if ctr_u(main,0x118,8)!=title:raise ValueError('CIA와 본편의 Title ID 불일치')
     return parts,ctr_u(tmd,body+0x9c,2,'big')
@@ -1080,3 +1088,138 @@ def extract_dolphin_archive(archive,folder):
                 ctr_patch_path(name)
             z.extractall(path=folder)
     except Exception as e:raise ValueError('공식 Dolphin 7z 압축 해제 실패: '+str(e)) from e
+
+
+# Encrypted update support. Only user-provided AES keys; never stored or transmitted.
+def ctr_update_metadata(path):
+    title,version,records=ctr_cia_parts(path,update=True,metadata_only=True)
+    if set(records)!={0}:raise ValueError('현재 단일 본편 콘텐츠 업데이트 CIA만 지원합니다.')
+    off,n,flags,_,_=records[0]
+    if flags&1:
+        if n%16:raise ValueError('암호화 콘텐츠 길이 오류')
+        mode='cia'
+    else:
+        h,_=ctr_ncch_header(path,off,n,plaintext=False)
+        if ctr_u(h,0x118,8)!=title:raise ValueError('CIA와 본편의 Title ID 불일치')
+        mode='plain' if h[0x18f]&4 else 'ncch'
+        if not ctr_u(h,0x180) or not ctr_u(h,0x1a4):raise ValueError('실행 영역이 없는 업데이트는 지원하지 않습니다.')
+    return title,version,mode
+
+def ctr_key(value,label):
+    if isinstance(value,bytes) and len(value)==16:return value
+    if isinstance(value,str) and re.fullmatch('[a-fA-F0-9]{32}',value.strip()):return bytes.fromhex(value.strip())
+    raise ValueError(label+' : 32자리 16진수 AES 키를 입력하세요.')
+
+def ctr_title_key(path,title,keys):
+    from Crypto.Cipher import AES
+    if keys.get('title'):return ctr_key(keys['title'],'Title Key')
+    common=ctr_key(keys.get('common'),'Common Normal Key')
+    h=ctr_read(path,0,0x2020);off=ctr_align(ctr_align(0x2020)+ctr_u(h,8));n=ctr_u(h,12)
+    if not 0x80<=n<=1024*1024:raise ValueError('지원하지 않는 CIA 티켓')
+    ticket=ctr_read(path,off,n);body={0x10000:0x240,0x10001:0x140,0x10002:0x80,0x10003:0x240,0x10004:0x140,0x10005:0x80}.get(ctr_u(ticket,0,4,'big'))
+    if body is None or body+0xb2>len(ticket) or ctr_u(ticket,body+0x9c,8,'big')!=title:raise ValueError('CIA 티켓 Title ID 오류')
+    return AES.new(common,AES.MODE_CBC,title.to_bytes(8,'big')+b'\0'*8).decrypt(ticket[body+0x7f:body+0x8f])
+
+def ctr_ncch_counter(h,section,offset):
+    version=ctr_u(h,0x112,2)
+    if version in (0,2):return int.from_bytes(h[0x108:0x110][::-1]+bytes([section])+b'\0'*7,'big')
+    if version==1:return int.from_bytes(h[0x108:0x110]+b'\0'*4+offset.to_bytes(4,'big'),'big')
+    raise ValueError('지원하지 않는 NCCH 암호화 버전')
+
+def ctr_transform_range(f,offset,n,key,counter,skip=0):
+    from Crypto.Cipher import AES
+    if not n:return
+    cipher=AES.new(key,AES.MODE_CTR,nonce=b'',initial_value=counter+skip//16)
+    if skip%16:cipher.encrypt(b'\0'*(skip%16))
+    f.seek(offset)
+    while n:
+        data=f.read(min(n,4*1024*1024))
+        if not data:raise ValueError('NCCH 암호화 영역이 잘렸습니다.')
+        f.seek(-len(data),1);f.write(cipher.decrypt(data));n-=len(data)
+
+def ctr_range_hash(path,offset,n):
+    h=hashlib.sha256()
+    with Path(path).open('rb') as f:
+        f.seek(offset)
+        while n:
+            b=f.read(min(n,4*1024*1024))
+            if not b:raise ValueError('해시 검사 영역 누락')
+            h.update(b);n-=len(b)
+    return h.digest()
+
+def ctr_decrypt_ncch(path,off,n,keys):
+    h,length=ctr_ncch_header(path,off,n,plaintext=False)
+    if h[0x18f]&4:return
+    primary=ctr_key(keys.get('primary'),'NCCH Primary Normal Key')
+    secondary=ctr_key(keys.get('secondary'),'NCCH Secondary Normal Key') if h[0x18b] or h[0x18f]&0x20 else primary
+    if h[0x18f]&1:secondary=primary
+    unit=512<<h[0x18e];exh=ctr_u(h,0x180);exofs=ctr_u(h,0x1a0)*unit;exsize=ctr_u(h,0x1a4)*unit;romofs=ctr_u(h,0x1b0)*unit;romsize=ctr_u(h,0x1b4)*unit
+    if exh!=0x400 or exsize<512 or exofs<0xa00:raise ValueError('지원하지 않는 암호화 NCCH 영역')
+    if romsize and (romofs<0xa00 or romofs<exofs+exsize and exofs<romofs+romsize):raise ValueError('NCCH 영역 중복')
+    with Path(path).open('r+b') as f:
+        ctr_transform_range(f,off+0x200,0x800,primary,ctr_ncch_counter(h,1,0x200))
+        exctr=ctr_ncch_counter(h,2,exofs)
+        ctr_transform_range(f,off+exofs,512,primary,exctr)
+        f.seek(off+exofs);eh=f.read(512);ranges=[]
+        for i in range(10):
+            name=eh[i*16:i*16+8].split(b'\0',1)[0]
+            if not name:continue
+            if not re.fullmatch(rb'[A-Za-z0-9_.-]{1,8}',name):raise ValueError('NCCH 키 또는 ExeFS 헤더 오류')
+            start=512+ctr_u(eh,i*16+8);size=ctr_u(eh,i*16+12)
+            if not size or start+size>exsize or any(start<e and b<start+size for b,e in ranges):raise ValueError('NCCH 키 또는 ExeFS 범위 오류')
+            ranges.append((start,start+size))
+            key=primary if name in (b'icon',b'banner') else secondary
+            ctr_transform_range(f,off+exofs+start,size,key,exctr,start)
+        if not ranges:raise ValueError('ExeFS 항목이 없습니다.')
+        # Padding is not content; normalize gaps for the temporary plaintext view.
+        last=512
+        for start,end in sorted(ranges)+[(exsize,exsize)]:
+            if start>last:
+                f.seek(off+exofs+last);remain=start-last
+                while remain:
+                    chunk=min(remain,1024*1024);f.write(b'\0'*chunk);remain-=chunk
+            last=end
+        if romsize:ctr_transform_range(f,off+romofs,romsize,secondary,ctr_ncch_counter(h,3,romofs))
+    if ctr_range_hash(path,off+0x200,exh)!=h[0x160:0x180]:raise ValueError('NCCH Primary Key 검증 실패 (ExHeader)')
+    for i in range(10):
+        name=eh[i*16:i*16+8].split(b'\0',1)[0]
+        if name and ctr_range_hash(path,off+exofs+512+ctr_u(eh,i*16+8),ctr_u(eh,i*16+12))!=eh[0x1e0-i*32:0x200-i*32]:raise ValueError('NCCH ExeFS 키 또는 해시 불일치')
+    for start,size,hashsize,expected in [(exofs,exsize,ctr_u(h,0x1a8)*unit,h[0x1c0:0x1e0]),(romofs,romsize,ctr_u(h,0x1b8)*unit,h[0x1e0:0x200])]:
+        if size and (not 0<hashsize<=size or ctr_range_hash(path,off+start,hashsize)!=expected):raise ValueError('NCCH 내부 해시 불일치')
+    with Path(path).open('r+b') as f:
+        f.seek(off+0x18b);f.write(b'\0')
+        f.seek(off+0x18f);f.write(bytes([(h[0x18f]&~0x21)|4]))
+
+def ctr_prepare_update(source,dest,keys,progress=None):
+    """Create a temporary plaintext work copy, not a redistributable signed CIA."""
+    from Crypto.Cipher import AES
+    source,dest=Path(source),Path(dest)
+    if dest.exists() or source.resolve()==dest.resolve():raise FileExistsError(str(dest))
+    title,version,mode=ctr_update_metadata(source)
+    _,_,records=ctr_cia_parts(source,update=True,metadata_only=True)
+    off,n,flags,wanted,record=records[0]
+    try:
+        shutil.copy2(source,dest)
+        if flags&1:
+            cipher=AES.new(ctr_title_key(source,title,keys),AES.MODE_CBC,b'\0'*16)
+            report_progress(progress,'CIA 콘텐츠 복호화 중',0,n)
+            with dest.open('r+b') as f:
+                f.seek(off);remaining=n;check=hashlib.sha256();last=0
+                while remaining:
+                    data=f.read(min(remaining,4*1024*1024))
+                    if not data:raise ValueError('CIA 콘텐츠 누락')
+                    plain=cipher.decrypt(data);check.update(plain)
+                    f.seek(-len(data),1);f.write(plain);remaining-=len(data)
+                    now=time.monotonic()
+                    if now-last>=0.25:report_progress(progress,'CIA 콘텐츠 복호화 중',n-remaining,n);last=now
+                if check.digest()!=wanted:raise ValueError('CIA 키가 일치하지 않거나 콘텐츠가 손상되었습니다. TMD SHA-256 검증 실패.')
+                f.seek(record+6);f.write((flags&~1).to_bytes(2,'big'))
+            report_progress(progress,'CIA 콘텐츠 복호화 중',n,n)
+        report_progress(progress,'NCCH 내부 암호화 및 해시 확인 중')
+        ctr_decrypt_ncch(dest,off,n,keys)
+        # This copy is consumed only by our parser and is never registered or installed.
+        # TMD and original publisher signatures are not valid after modifying content.
+        if ctr_update_info(dest)!=(title,version):raise ValueError('복호화 결과 Title ID 또는 버전 불일치')
+        return title,version
+    except BaseException:
+        dest.unlink(missing_ok=True);raise
