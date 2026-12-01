@@ -8,6 +8,9 @@ from updater import ALLOWED, REQUIRED, ASSET, stage_zip
 import tempfile
 
 def main():
+    from core import XDELTA_PAYLOAD
+    if not XDELTA_PAYLOAD:
+        raise RuntimeError('Embed the verified Xdelta engine before packaging.')
     out = ROOT / "dist"
     out.mkdir(exist_ok=True)
     archive = out / ASSET

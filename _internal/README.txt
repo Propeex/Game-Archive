@@ -1,11 +1,11 @@
-Game Archive v0.4.0 | Windows 10/11 x64 development preview
+Game Archive v0.5.0 | Windows 10/11 x64 development preview
 GitHub: https://github.com/Propeex/Game-Archive
 Releases: https://github.com/Propeex/Game-Archive/releases
 
 업데이트 설치:
 1. 기존 프로그램을 종료합니다. 기존 설치 폴더 및 %LOCALAPPDATA%\GameArchive를 백업합니다.
 2. ZIP의 Game Archive.exe와 _internal 파일을 기존 프로그램 폴더에 덮어씁니다.
-   Library, BIOS, Trash, 기존 _internal/.venv 및 xdelta3.exe는 보존합니다.
+   Library, BIOS, Trash, 기존 _internal/.venv는 보존합니다. Xdelta는 v0.5.0부터 내장합니다.
 3. Game Archive.exe를 실행합니다. Python 3.10~3.13이 필요합니다.
    첫 설치 또는 v0.3에서 처음 이동할 때 Qt Essentials 설치/정리로 시간이 걸릴 수 있습니다.
    이후 전용 venv의 검사 마커를 사용합니다. 문제 발생 시 _internal/startup.log를 확인하세요.
@@ -30,3 +30,18 @@ v0.4.0:
 
 개발: GitHub 저장소의 소스와 CI를 사용합니다. 게임, BIOS, 사용자 DB는 저장소에 올리지 않습니다.
 검증: 자동 테스트와 빌드 결과는 GitHub Actions에서 확인하세요. 실제 Windows GUI, 드래그 앤 드롭, 설치 속도/크기 감소 실측, 업데이트 재시작은 별도 실환경 테스트가 필요합니다.
+
+## Game Archive v0.5.0
+
+- 파일별 MD5, CRC32, SHA-256 조회와 사용자 입력 해시 검사. IPS/Xdelta 결과의 세 종류 해시 검증.
+- 공식 Xdelta 3.2.2 Windows x64 엔진 내장. 사용자 별도 설치 불필요.
+- 수동 한글화 체크 제거. 원본 한국 지역 및 실제 한글판 등록으로 자동 상태 표시. 구동 관련 파일별 메모.
+- 신규 원본 파일 이름은 게임 이름만 사용하며 지역은 메타데이터에 유지. 기존 파일은 강제 일괄 변경하지 않음. 파일명 고정 포맷 예외 유지.
+- 추가 탭 제거 (파일이 있으면 먼저 휴지통 이동). 복원 시 탭 복구.
+- 미수집/부분수집 빨강, 완료 기본색, 추천 녹색 우선. 시리즈와 세부 시리즈 굵게.
+- 원작에서만 해당 원작과 관련작품의 추천 버전 복수 선택. 기존 추천 정보 DB 마이그레이션 보존.
+- 롬 필요 없음 체크 및 PC 기본 면제. 선택한 추가 탭은 수집 기준에 포함.
+
+기존 v0.4.0 자동 업데이트 허용 목록 호환을 위해 Xdelta 공식 ZIP은 core.py에 빌드 시 포함하고 패치 실행 시 임시 폴더에 추출한다. 업스트림 SHA-256 고정 검증. Windows x64 전용. Python 3.10–3.13 필요. 기존 사용자 DB와 Library/BIOS/Trash 보존. 실제 Windows 탐색기 드래그, GUI 표시, 자동 업데이트 재시작은 별도 실환경 확인 필요.
+
+Xdelta: https://github.com/jmacd/xdelta/releases/tag/v3.2.2 (Apache-2.0 및 업스트림 배포본의 제3자 고지).

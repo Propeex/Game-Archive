@@ -24,6 +24,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/build_icon.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Embed pinned official Xdelta Windows engine
+        shell: pwsh
+        run: |
+          python tools/embed_xdelta.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test
         shell: pwsh
         run: |

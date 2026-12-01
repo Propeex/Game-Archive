@@ -1,14 +1,43 @@
 from legacy import *
 from platforms import PLATFORMS, BIOS, OPTIONAL, ALL_REQUIRED
 import hashlib, datetime, tempfile, subprocess, json, time, shlex
-from contextlib import closing
+from contextlib import closing, contextmanager
+import zlib, base64, io, zipfile
 from pathlib import Path
 
+HASH_LENGTHS={'md5':32,'crc32':8,'sha256':64}
+def file_hashes(p):
+    md=hashlib.md5(); sha=hashlib.sha256(); crc=0
+    with Path(p).open('rb') as f:
+        for b in iter(lambda:f.read(1024*1024),b''):
+            md.update(b); sha.update(b); crc=zlib.crc32(b,crc)
+    return {'md5':md.hexdigest(),'crc32':f'{crc & 0xffffffff:08x}','sha256':sha.hexdigest()}
+
 def digest(p,method='sha256'):
+    method=method.lower()
+    if method=='crc32':return file_hashes(p)[method]
     h=hashlib.new(method)
     with Path(p).open('rb') as f:
         for b in iter(lambda:f.read(1024*1024),b''): h.update(b)
     return h.hexdigest()
+
+def expected_hashes(values):
+    if isinstance(values,str):values={'md5':values}
+    result={}
+    for key,value in values.items():
+        value=value.strip().lower()
+        if not value:continue
+        if key not in HASH_LENGTHS or not re.fullmatch('[a-f0-9]{'+str(HASH_LENGTHS[key])+'}',value):
+            raise ValueError(f'{key.upper()}: {HASH_LENGTHS.get(key,0)}자리 16진수 필요')
+        result[key]=value
+    return result
+
+def check_hashes(actual,expected):
+    mismatches=[f'{key.upper()}: {actual[key]}' for key,value in expected.items() if actual[key]!=value]
+    if mismatches:raise ValueError('해시 불일치: '+', '.join(mismatches))
+
+def canonical_name(name,role):
+    return slug(name if role=='original' else name+' '+ROLES[role])
 
 def stamp(p,year,month=1,day=1):
     t=datetime.datetime(year,month or 1,day or 1).timestamp(); os.utime(p,(p.stat().st_atime,t))
@@ -36,8 +65,14 @@ class Store(Archive):
         self.upgrade()
     def upgrade(self):
         cols={x[1] for x in self.db.execute('PRAGMA table_info(nodes)')}
-        if not {'month','day','date_precision'}<=cols and self.db.execute('SELECT 1 FROM nodes LIMIT 1').fetchone():self.backup()
+        rec_cols=self.db.execute('PRAGMA table_info(recommendations)').fetchall()
+        old_rec=bool(rec_cols) and sum(bool(x[5]) for x in rec_cols)==1
+        needs_upgrade=not {'month','day','date_precision','rom_required'}<=cols or old_rec
+        if needs_upgrade and self.db.execute('SELECT 1 FROM nodes LIMIT 1').fetchone():self.backup()
         with self.db:
+            if 'rom_required' not in cols:
+                self.db.execute('ALTER TABLE nodes ADD COLUMN rom_required INTEGER NOT NULL DEFAULT 1')
+                self.db.execute("UPDATE nodes SET rom_required=0 WHERE platform='PC'")
             for c in ('month','day'):
                 if c not in cols:self.db.execute(f'ALTER TABLE nodes ADD COLUMN {c} INTEGER NOT NULL DEFAULT 1')
             if 'date_precision' not in cols:
@@ -45,7 +80,11 @@ class Store(Archive):
                 if {'month','day'}<=cols:
                     self.db.execute('UPDATE nodes SET date_precision=CASE WHEN day<>1 THEN 3 WHEN month<>1 THEN 2 ELSE 1 END')
             self.db.execute('CREATE TABLE IF NOT EXISTS related(base TEXT REFERENCES nodes(id) ON DELETE CASCADE, version TEXT REFERENCES nodes(id) ON DELETE CASCADE, PRIMARY KEY(base,version), CHECK(base<>version))')
-            self.db.execute('CREATE TABLE IF NOT EXISTS recommendations(base TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE, version TEXT REFERENCES nodes(id) ON DELETE CASCADE)')
+            if old_rec:self.db.execute('ALTER TABLE recommendations RENAME TO recommendations_v04')
+            self.db.execute('CREATE TABLE IF NOT EXISTS recommendations(base TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE, version TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE, PRIMARY KEY(base,version))')
+            if old_rec:
+                self.db.execute('INSERT OR IGNORE INTO recommendations SELECT base,version FROM recommendations_v04 WHERE base IS NOT NULL AND version IS NOT NULL')
+                self.db.execute('DROP TABLE recommendations_v04')
             self.db.execute("INSERT OR IGNORE INTO related SELECT parent,id FROM nodes WHERE kind='version' AND parent IS NOT NULL")
             self.db.execute("INSERT OR IGNORE INTO recommendations SELECT CASE WHEN kind='version' THEN parent ELSE id END,id FROM nodes WHERE recommended=1 AND kind IN ('game','version')")
             self.db.execute('UPDATE nodes SET recommended=0 WHERE recommended<>0')
@@ -54,6 +93,7 @@ class Store(Archive):
     def bases(self,id):
         return self.db.execute('SELECT n.* FROM related r JOIN nodes n ON n.id=r.base WHERE r.version=? ORDER BY n.name',(id,)).fetchall()
     def family(self,base):
+        if self.get(base)['kind']!='game':raise ValueError('추천 및 관련 작품은 원작 기준입니다.')
         return [self.get(base),*self.db.execute('SELECT n.* FROM related r JOIN nodes n ON n.id=r.version WHERE r.base=? ORDER BY year,month,day,name',(base,)).fetchall()]
     def top_series(self,id):
         row=self.get(id)
@@ -76,12 +116,19 @@ class Store(Archive):
         with self.db:
             self.db.execute('DELETE FROM related WHERE base=? AND version=?',(base,version))
             self.db.execute('DELETE FROM recommendations WHERE base=? AND version=?',(base,version))
+    def recommendations(self,base):
+        return {r[0] for r in self.db.execute('SELECT version FROM recommendations WHERE base=?',(base,))}
     def recommended(self,base):
-        r=self.db.execute('SELECT version FROM recommendations WHERE base=?',(base,)).fetchone()
-        return r[0] if r else None
+        # Compatibility with older callers; use recommendations() for UI.
+        return next(iter(sorted(self.recommendations(base))),None)
+    def set_recommendations(self,base,versions):
+        versions=set(versions)
+        if not versions<={x['id'] for x in self.family(base)}:raise ValueError('같은 원작의 관련 버전만 선택할 수 있습니다.')
+        with self.db:
+            self.db.execute('DELETE FROM recommendations WHERE base=?',(base,))
+            self.db.executemany('INSERT INTO recommendations VALUES(?,?)',[(base,v) for v in sorted(versions)])
     def recommend(self,base,version):
-        if version not in {x['id'] for x in self.family(base)}:raise ValueError('관련 버전만 선택할 수 있습니다.')
-        with self.db:self.db.execute('INSERT OR REPLACE INTO recommendations VALUES(?,?)',(base,version))
+        self.set_recommendations(base,self.recommendations(base)|{version})
     def is_recommended(self,id):
         return bool(self.db.execute('SELECT 1 FROM recommendations WHERE version=?',(id,)).fetchone())
     def delete(self,id):
@@ -120,14 +167,14 @@ class Store(Archive):
             self.db.execute('CREATE TABLE IF NOT EXISTS source_hashes(bundle TEXT PRIMARY KEY REFERENCES bundles(id) ON DELETE CASCADE, hashes TEXT NOT NULL)'); self.db.commit(); self.upgrade()
     def create(self,*a,**kw):
         id=super().create(*a,**kw)
-        if self.get(id)['kind'] in GAME_KINDS: self.update(id,official='no',fan='no')
+        if self.get(id)['kind'] in GAME_KINDS: self.update(id,rom_required=self.get(id)['platform']!='PC')
         if self.get(id)['kind']=='version':self.link(self.get(id)['parent'],id)
         return id
     def update(self,id,**values):
-        old=self.get(id); precision=values.pop('date_precision',3 if 'day' in values else 2 if 'month' in values else old['date_precision']); month=values.pop('month',old['month']); day=values.pop('day',old['day']); rec=values.pop('recommended',None)
+        old=self.get(id); precision=values.pop('date_precision',3 if 'day' in values else 2 if 'month' in values else old['date_precision']); month=values.pop('month',old['month']); day=values.pop('day',old['day']); rec=values.pop('recommended',None); required=bool(values.pop('rom_required',old['rom_required'])) and values.get('platform',old['platform'])!='PC'
         if old['kind'] in GAME_KINDS:datetime.date(values.get('year',old['year']),month,day)
         super().update(id,**values)
-        with self.db:self.db.execute('UPDATE nodes SET month=?,day=?,date_precision=? WHERE id=?',(month,day,precision,id))
+        with self.db:self.db.execute('UPDATE nodes SET month=?,day=?,date_precision=?,rom_required=? WHERE id=?',(month,day,precision,int(required),id))
         row=self.get(id)
         if rec and row['kind'] in GAME_KINDS:self.recommend(row['parent'] if row['kind']=='version' else id,id)
         if row['kind'] in GAME_KINDS and any(old[k]!=row[k] for k in ('year','month','day')):
@@ -141,8 +188,11 @@ class Store(Archive):
         root=self.bundle_root(b); files=self.bundle_files(b); manifest=json.loads(b['manifest'])
         if len(regular_files(root))!=len(files) or not files or b['role']=='aux' or any(p.parent!=root for p in files) or self.status(b)!=2:return
         if PLATFORMS.get(self.get(b['node'])['platform'],{}).get('keep') or any(p.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi','.zip','.7z','.rar') for p in files):return
-        oldbase=slug(old+' '+(b['region']+'판' if b['role']=='original' else ROLES[b['role']]))
-        newbase=slug(new+' '+(b['region']+'판' if b['role']=='original' else ROLES[b['role']]))
+        oldbase=canonical_name(old,b['role'])
+        if b['role']=='original':
+            legacy=slug(old+' '+b['region']+'판')
+            if all(p.name.startswith(legacy) for p in files):oldbase=legacy
+        newbase=canonical_name(new,b['role'])
         mapping={p.name:newbase+p.name[len(oldbase):] for p in files if p.name.startswith(oldbase)}
         if not mapping or len(mapping)!=len(files) or oldbase==newbase:return
         if any((root/n).exists() and n not in mapping for n in mapping.values()):return
@@ -187,7 +237,18 @@ class Store(Archive):
         with self.db:self.db.execute('INSERT OR IGNORE INTO tabs VALUES(?,?)',(id,role))
     def roles(self,id):
         row=self.get(id); roles={x[0] for x in self.db.execute('SELECT role FROM tabs WHERE node=?',(id,))}; roles.add('original')
-        return [r for r in ROLES if r in roles and (row['official']!='yes' or r not in ('korean','patch'))]
+        # Tabs and registered files, not manually checked localization flags, define the view.
+        roles.update(b['role'] for b in self.bundles(id))
+        return [r for r in ROLES if r in roles and (r!='original' or row['rom_required'] or self.bundles(id,r))]
+    def remove_tab(self,id,role):
+        if role not in ('korean','patch','aux'):raise ValueError('기본 탭은 제거할 수 없습니다.')
+        if self.bundles(id,role):raise ValueError('탭 안의 파일을 먼저 휴지통으로 이동하세요.')
+        with self.db:self.db.execute('DELETE FROM tabs WHERE node=? AND role=?',(id,role))
+    def localization(self,id):
+        originals=[b for b in self.bundles(id,'original') if self.status(b)==2]
+        return bool(any(b['region']=='한국' for b in originals)),bool(any(self.status(b)==2 for b in self.bundles(id,'korean')))
+    def auxiliary_memos(self,id):
+        return list(dict.fromkeys(b['memo'].strip() for b in self.bundles(id,'aux') if b['memo'].strip() and self.bundle_files(b)))
     def bundles(self,id=None,role=None,deleted=0):
         return self.db.execute('SELECT * FROM bundles WHERE deleted=? AND (? IS NULL OR node=?) AND (? IS NULL OR role=?) ORDER BY rowid',(deleted,id,id,role,role)).fetchall()
     def bundle_root(self,b):
@@ -217,10 +278,16 @@ class Store(Archive):
         return 2
     def state(self,id):
         row=self.get(id); states={r:[self.status(b) for b in self.bundles(id,r)] for r in ROLES}
-        result={r:2 in v for r,v in states.items()}; result['playable']=result['original'] or result['korean']; result['korean']=result['korean'] or (row['official']=='yes' and result['original']); result['patch_ready']=result['original'] and result['patch']; return result
+        result={r:2 in v for r,v in states.items()}; result['playable']=result['original'] or result['korean']
+        official,fan=self.localization(id)
+        result['official']=official;result['fan']=fan;result['korean']=official or fan
+        result['patch_ready']=result['original'] and result['patch']; return result
     def collect(self,id):
         r=self.get(id); s=self.state(id); existing=bool(any(self.bundle_files(b) for b in self.bundles(id)))
-        return 2 if s['playable'] and (r['fan']!='yes' or r['official']=='yes' or s['korean'] or s['patch_ready']) else 1 if existing else 0
+        roles=self.roles(id)
+        optional_complete=all((s['fan'] if role=='korean' else s[role]) for role in roles if role in ('korean','patch','aux'))
+        localized_complete='patch' not in roles or s['fan']
+        return 2 if (not r['rom_required'] or s['playable']) and optional_complete and localized_complete else 1 if existing else 0
     def import_bundle(self,id,role,paths,region='',memo=''):
         row=self.get(id); code=row['platform']; pinfo=PLATFORMS.get(code,{}); plan,warnings=import_plan(paths)
         if code=='PC':raise ValueError('PC는 정보만 등록합니다.')
@@ -233,7 +300,7 @@ class Store(Archive):
             stored=self.db.execute('SELECT hashes FROM source_hashes WHERE bundle=?',(b['id'],)).fetchone()
             if self.status(b) == 2 and (hashes==sorted(json.loads(b['manifest']).values()) or (stored and hashes==json.loads(stored[0]))):raise ValueError('이미 등록된 동일 파일 묶음입니다.')
         bid=uuid.uuid4().hex; root=self.role_path(id,role)/bid; root.mkdir(parents=True,exist_ok=False)
-        base=slug(row['name']+' '+(region+'판' if role=='original' else ROLES[role]))
+        base=canonical_name(row['name'],role)
         # Single files rename except fixed-name systems. Complex sets preserve exact names/paths to avoid broken references.
         mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and (role=='patch' or not pinfo.get('keep')) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
         # Flat CUE/M3U/CCD groups can be renamed safely when all internal references are rewritten.
@@ -275,7 +342,9 @@ class Store(Archive):
         src=self.bundle_root(b); dst=self.role_path(b['node'],b['role'])/b['id']; dst.parent.mkdir(parents=True,exist_ok=True)
         if not src.exists() or dst.exists():raise ValueError('복원할 파일이 없거나 대상이 존재합니다.')
         src.rename(dst)
-        with self.db:self.db.execute('UPDATE bundles SET deleted=0 WHERE id=?',(b['id'],))
+        with self.db:
+            self.db.execute('UPDATE bundles SET deleted=0 WHERE id=?',(b['id'],))
+            self.db.execute('INSERT OR IGNORE INTO tabs VALUES(?,?)',(b['node'],b['role']))
     def bios_root(self,code):return self.root/'BIOS'/slug(code)
     def bios_files(self,code):return regular_files(self.bios_root(code))
     def bios_match(self,code,p):
@@ -356,9 +425,27 @@ class Store(Archive):
             dst=root/name;shutil.copy2(src,dst)
             with self.db:self.db.execute('INSERT OR REPLACE INTO firmware VALUES(?,?,?)',(code,name,h))
 
+# CI appends the official upstream ZIP as a base64 constant, preserving the v0.4 update allowlist.
+XDELTA_PAYLOAD=''
+XDELTA_ZIP_SHA256='d48f7651d86b78fdca397057b46601f89131f37219675df736db70af44ec3379'
+
+@contextmanager
+def xdelta_engine():
+    if XDELTA_PAYLOAD:
+        data=base64.b64decode(XDELTA_PAYLOAD,validate=True)
+        if hashlib.sha256(data).hexdigest()!=XDELTA_ZIP_SHA256:raise ValueError('내장 Xdelta 무결성 오류')
+        with zipfile.ZipFile(io.BytesIO(data)) as z, tempfile.TemporaryDirectory(prefix='GameArchiveXdelta-') as temp:
+            members=[x for x in z.infolist() if not x.is_dir() and PurePosixPath(x.filename).name.lower()=='xdelta3.exe']
+            if len(members)!=1:raise ValueError('내장 Xdelta 실행 파일 오류')
+            exe=Path(temp)/'xdelta3.exe';exe.write_bytes(z.read(members[0]))
+            yield str(exe)
+    else:
+        exe=Path(__file__).parent/'xdelta3.exe'; cmd=str(exe) if exe.is_file() else shutil.which('xdelta3')
+        if not cmd:raise ValueError('개발 환경에 Xdelta가 없습니다. 공식 Windows 릴리스에는 내장되어 있습니다.')
+        yield cmd
+
 def patch_file(source,patch,out,expected=''):
-    source,patch,out=map(Path,(source,patch,out)); expected=expected.strip().lower()
-    if expected and not re.fullmatch('[a-f0-9]{32}',expected):raise ValueError('MD5는 32자리 16진수입니다.')
+    source,patch,out=map(Path,(source,patch,out)); expected=expected_hashes(expected)
     if out.exists():raise FileExistsError(str(out))
     try:
         if patch.suffix.lower()=='.ips':
@@ -384,12 +471,12 @@ def patch_file(source,patch,out,expected=''):
                         data=raw[i+2:i+3]*int.from_bytes(raw[i:i+2],'big');i+=3
                     f.seek(offset);f.write(data)
         elif patch.suffix.lower() in ('.xdelta','.xdelta3','.vcdiff'):
-            exe=Path(__file__).parent/'xdelta3.exe'; cmd=str(exe) if exe.is_file() else shutil.which('xdelta3')
-            if not cmd:raise ValueError('xdelta3 실행 파일을 _internal 폴더에 넣거나 PATH에 등록하세요. (https://github.com/jmacd/xdelta/releases)')
-            p=subprocess.run([cmd,'-d','-s',str(source),str(patch),str(out)],capture_output=True,timeout=1800,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            with xdelta_engine() as cmd:
+                env=os.environ.copy();env.pop('XDELTA',None)
+                p=subprocess.run([cmd,'-d','-D','-R','-s',str(source),str(patch),str(out)],capture_output=True,timeout=1800,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),env=env)
             if p.returncode:raise ValueError('Xdelta 적용 실패: '+p.stderr.decode(errors='replace')[-500:])
         else:raise ValueError('IPS/Xdelta만 지원합니다.')
-        actual=digest(out,'md5')
-        if expected and expected!=actual:raise ValueError('결과 MD5 불일치: '+actual)
-        return actual
+        actual=file_hashes(out)
+        check_hashes(actual,expected)
+        return actual['md5']
     except Exception:out.unlink(missing_ok=True);raise

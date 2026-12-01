@@ -14,3 +14,7 @@ Neo Geo Geolith: https://docs.libretro.com/library/geolith/
 Xdelta CLI: https://jmacd.github.io/xdelta/
 
 위 문서는 대표 에뮬레이터 기준이다. 그 외 목록은 초기 확장자 및 BIOS 후보 데이터이며 전수 검증되지 않았다. 게임 또는 BIOS 파일 자체는 포함하지 않는다.
+
+Xdelta 3.2.2 official Windows x64 ZIP: https://github.com/jmacd/xdelta/releases/tag/v3.2.2
+SHA-256 d48f7651d86b78fdca397057b46601f89131f37219675df736db70af44ec3379
+Apache-2.0 및 제3자 고지: 공식 ZIP 전체를 core.py에 포함. https://github.com/jmacd/xdelta

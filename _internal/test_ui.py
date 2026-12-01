@@ -3,7 +3,7 @@ import os,tempfile,unittest
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 try:
     from PySide6.QtWidgets import QApplication,QTreeWidgetItemIterator,QPushButton,QLabel
-    from app import Main,USER,STYLE,Editor
+    from app import Main,USER,STYLE,Editor,game_color
 except ModuleNotFoundError:
     QApplication=None
 @unittest.skipUnless(QApplication,'PySide6 Essentials unavailable')
@@ -26,4 +26,12 @@ class UITests(unittest.TestCase):
         self.assertEqual(len(titles),2);self.assertTrue(all('합본 수정' in x for x in titles))
     def test_date_editor(self):
         series=self.s.create('series','시리즈');g=self.s.create('game','원작',series,1991,'NES');self.s.update(g,month=11,day=1,date_precision=2);e=Editor(self.w,'game',self.s.get(g));self.assertEqual(e.month.text(),'11');self.assertEqual(e.day.text(),'');self.w.refresh(g);self.assertTrue(any('1991.11.XX' in x.text() for x in self.w.findChildren(QLabel)))
+    def test_recommendations_and_editor(self):
+        series=self.s.create('series','시리즈');a=self.s.create('game','원작',series,1986,'NES');b=self.s.create('version','합본',a,1993,'SNES');self.s.set_recommendations(a,[a,b]);self.w.refresh(a)
+        self.assertTrue(self.w.tree.topLevelItem(0).font(0).bold())
+        self.assertTrue(any('추천 버전 (2)' in x.text() for x in self.w.findChildren(QPushButton)))
+        self.w.refresh(b);self.app.processEvents()
+        self.assertFalse(any('추천 버전 (' in x.text() and x.isVisibleTo(self.w) for x in self.w.findChildren(QPushButton)))
+        e=Editor(self.w,'game',self.s.get(a));self.assertFalse(hasattr(e,'official'));self.assertFalse(hasattr(e,'fan'));self.assertFalse(e.no_rom.isChecked());e.no_rom.setChecked(True);self.assertFalse(e.values()['rom_required'])
+        self.assertEqual(game_color(2,False),'#ececec');self.assertEqual(game_color(0,False),'#e47b7b');self.assertEqual(game_color(0,True),'#77bd96')
 if __name__=='__main__':unittest.main()
