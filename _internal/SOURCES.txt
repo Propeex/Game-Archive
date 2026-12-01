@@ -492,3 +492,5 @@ Public seeddb snapshot (user-provided, matching upstream Git blob 223e0e9f7b9bac
 
 BIOS reference metadata: https://docs.libretro.com/library/bios/ ; https://github.com/batocera-linux/batocera.linux/blob/master/package/batocera/core/batocera-scripts/scripts/batocera-systems ; https://github.com/stenzek/duckstation/blob/master/src/core/bios.cpp
 CIA CFA normalization: https://github.com/3DSGuy/Project_CTR/blob/makerom-v0.19.0/makerom/src/cia.c ; makerom/src/ncch.c
+
+CIA version and sparse index handling: Project_CTR makerom-v0.19.0 makerom/src/cia.c, user_settings.c, tik.c, tik.h, tmd.c.

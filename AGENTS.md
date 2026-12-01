@@ -57,3 +57,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - 배포 확인 후 README, CHANGELOG, docs/PROJECT.md에 버전, 테스트 결과, CI/릴리스 링크, 미검증 사항을 기록한다. 사용자가 배포를 별도로 다시 요청하지 않아도 이 절차를 기본 수행한다.
 
 - v0.9.6: BIOS/BIOS_ZIP은 검증된 MD5 메타데이터만, bios_supported로 탭/경고 제어. ZIP 멤버 검증, 기존 자료 보존. ctr_verify_rebuilt_cia는 makerom CFA Program ID/서명 변경만 허용하며 나머지 실제 데이터 및 TMD 해시 필수.
+
+- v0.9.7: ctr_pack_cia 공통 사용, makerom -ver 및 dense 임시 슬롯 후 원래 번호 복원. ctr_restore_cia_indexes는 검증된 로컬 생성 CIA만 대상으로 헤더/TMD/티켓 권한 재구성, 사용자 데이터 수정 금지. 실제 게임 테스트와 합성 테스트 구분.

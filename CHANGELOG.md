@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.7 — 배포 검증 진행 중
+- CIA 재조립 공통 경로에서 makerom `-ver`로 전체 16비트 버전을 명시. 추가 콘텐츠 번호가 불연속일 때 makerom의 dense contentPath 접근 문제를 회피하도록 연속 임시 번호로 패키징한 후 TMD/헤더 비트맵/티켓 콘텐츠 권한 번호를 원래대로 복원. 본편/추가 콘텐츠의 실제 바이트, ID, TMD SHA-256 및 버전 재검증. 수정된 티켓/TMD는 정식 서명된 자료가 아님.
+- 오류 메시지에서 콘텐츠 번호 불일치와 버전 불일치 분리, 기대값/생성값 표시. 기존 데이터 보존. 메트로이드 프라임 페더레이션 포스 일본판 실제 파일 미검증; 합성 비연속 콘텐츠/비영(非零) 메이저 버전으로 회귀 테스트.
+
 ## 0.9.6 — 2026-12-02 (배포 완료; Windows CI 56개 통과)
 - [CI](https://github.com/Propeex/Game-Archive/actions/runs/46728004288) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.6). ZIP(1,259,071바이트) 및 SHA-256 자산 업로드 확인. BIOS 카탈로그/ZIP/탭 표시와 실제 makerom CFA 정규화 및 손상 거부 테스트 통과. 실제 사용자 CIA 및 기기별 펌웨어 검증은 미검증.
 - BIOS 목록 보강: 50개 기종, 129개 고유 MD5 항목(기종별 중복 포함) 및 4개 ZIP 내부 ROM 검증 세트. Libretro 공식 문서, Batocera 검사 목록 및 DuckStation 참조. 지역/버전별 보관 목록으로 실제 구동 필수 조건과 다름. 3DS/NSW/NSW2/PS3/WIIU 및 검증 항목 없는 기종의 BIOS 탭/안내 숨김. 기존 파일은 삭제하지 않음. DS/DSi 개인별 펌웨어/NAND 등 변동 덤프의 범용 검증 미지원.

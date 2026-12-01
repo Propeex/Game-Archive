@@ -945,10 +945,7 @@ def ctr_rebuild(source,patches,patch_root,out,expected='',output_kind=None,updat
                     with parts[i].open('r+b') as f:f.truncate(actual_size)
             # Rebuilt local NCCH does not have its original valid publisher signature.
             # Explicitly use the upstream homebrew/test container option; no user key material.
-            args2=['-f','cia','-target','t','-ignoresign','-o',result.name,'-major',str(version>>10),'-minor',str((version>>4)&63),'-micro',str(version&15)]
-            for i in chosen:args2+=['-content',f'{parts[i].name}:{i}:0x{ids.get(i,i):08x}']
-            ctr_run(engines['makerom'],args2,w,[result])
-            ctr_verify_rebuilt_cia(result,{i:parts[i] for i in chosen},version)
+            ctr_pack_cia(engines['makerom'],w,result,{i:parts[i] for i in chosen},{i:ids.get(i,i) for i in chosen},version)
         hashes=file_hashes(result);check_hashes(hashes,expected)
         # Only publish a fully validated result; caller imports it into the archive.
         try:
@@ -957,10 +954,94 @@ def ctr_rebuild(source,patches,patch_root,out,expected='',output_kind=None,updat
             out.unlink(missing_ok=True);raise
         return hashes
 
-def ctr_verify_rebuilt_cia(result,parts,version):
+def ctr_pack_cia(makerom,work,result,parts,ids,version):
+    # makerom v0.19.0's ImportNcchContent reads contentPath[i] using a dense
+    # ordinal instead of content.index[i]. Feed consecutive temporary slots,
+    # then restore the original indexes, TMD and ticket rights if necessary.
+    work,result=Path(work),Path(result)
+    indexes=sorted(parts)
+    if not indexes or indexes[0]!=0 or len(indexes)>64 or any(not 0<=i<=65535 for i in indexes) or not 0<=version<=65535:
+        raise ValueError('지원하지 않는 CIA 콘텐츠 번호 또는 버전')
+    if set(ids)!=set(parts) or len(set(ids.values()))!=len(ids):
+        raise ValueError('CIA 콘텐츠 ID 누락 또는 충돌')
+    dense={j:parts[i] for j,i in enumerate(indexes)}
+    dense_ids={j:ids[i] for j,i in enumerate(indexes)}
+    sparse=indexes!=list(range(len(indexes)))
+    packed=work/'packed_dense.cia' if sparse else result
+    cmd=['-f','cia','-target','t','-ignoresign','-o',packed.name,'-ver',str(version)]
+    for j,p in dense.items():
+        # Absolute Windows paths have a drive-letter colon. Use relative paths
+        # and stage only when the native tool needs NCCH padding removed.
+        p=Path(p);_,size=ctr_ncch_header(p)
+        if p.stat().st_size!=size:
+            stage=work/f'pack_content_{j}.bin';ctr_copy_range(p,stage,0,size);p=stage
+        rel=os.path.relpath(p,work)
+        cmd+=['-content',f'{rel}:{j}:0x{dense_ids[j]:08x}']
+    ctr_run(makerom,cmd,work,[packed])
+    ctr_verify_rebuilt_cia(packed,dense,version,dense_ids)
+    if sparse:
+        ctr_restore_cia_indexes(packed,result,indexes,version)
+        ctr_verify_rebuilt_cia(result,parts,version,ids)
+
+def ctr_restore_cia_indexes(source,result,indexes,version):
+    # Rebuild metadata only for a verified, plaintext, locally generated CIA.
+    # This is not an authentic Nintendo-signed ticket/TMD.
+    source,result=Path(source),Path(result)
+    parts,v=ctr_cia_parts(source);title,_,records=ctr_cia_parts(source,metadata_only=True)
+    if v!=version or sorted(parts)!=list(range(len(indexes))) or sorted(set(indexes))!=indexes or indexes[0]!=0:
+        raise ValueError('CIA 임시 콘텐츠 번호 또는 버전 불일치')
+    h=bytearray(ctr_read(source,0,0x2020));certoff=ctr_align(0x2020);certsize=ctr_u(h,8)
+    tikoff=ctr_align(certoff+certsize);tiksize=ctr_u(h,12);tmdoff=ctr_align(tikoff+tiksize);tmdsize=ctr_u(h,16)
+    tik=bytearray(ctr_read(source,tikoff,tiksize));tmd=bytearray(ctr_read(source,tmdoff,tmdsize))
+    if ctr_u(tik,0,4,'big')!=0x10004 or ctr_u(tmd,0,4,'big')!=0x10004 or len(tik)<0x2a4+40:
+        raise ValueError('지원하지 않는 재조립 CIA 티켓 형식')
+    if ctr_u(tik,0x1dc,8,'big')!=title or ctr_u(tik,0x1e6,2,'big')!=version:
+        raise ValueError('CIA 임시 티켓 Title ID 또는 버전 불일치')
+    # Ticket content-rights sections group 1024 consecutive indexes.
+    groups={}
+    for i in indexes:
+        level=i//1024*1024;bitmap=groups.setdefault(level,bytearray(128))
+        bitmap[(i%1024)//8]|=1<<(i%8)
+    segments=b''.join(level.to_bytes(4,'big')+bitmap for level,bitmap in sorted(groups.items()))
+    size=len(segments)
+    rights=b''.join(x.to_bytes(4,'big') for x in (0x00010014,40+size,0x14,0x00010014,0,40,len(groups),132,size,0x00030000))
+    tik=tik[:0x2a4]+rights+segments
+    tik[4:0x140]=bytes(0x13c)
+    # TMD record order remains the dense packing order; restore only index fields.
+    h[0x20:0x2020]=bytes(0x2000)
+    for j,i in enumerate(indexes):
+        off=0x140+0x9c4+j*0x30
+        if ctr_u(tmd,off+4,2,'big')!=j:raise ValueError('CIA TMD 레코드 순서 불일치')
+        tmd[off+4:off+6]=i.to_bytes(2,'big')
+        h[0x20+i//8]|=0x80>>(i%8)
+    h[12:16]=len(tik).to_bytes(4,'little')
+    contentoff=ctr_align(tmdoff+tmdsize);metasize=ctr_u(h,20);contentsize=ctr_u(h,24,8)
+    metaoff=ctr_align(contentoff+contentsize)
+    if contentoff+contentsize>source.stat().st_size or metasize and metaoff+metasize>source.stat().st_size:
+        raise ValueError('CIA 임시 콘텐츠 범위 불일치')
+    def pad(dst):
+        dst.write(bytes(ctr_align(dst.tell())-dst.tell()))
+    def copy(src,dst,off,size):
+        src.seek(off)
+        while size:
+            b=src.read(min(size,4*1024*1024))
+            if not b:raise ValueError('CIA 임시 파일 누락')
+            dst.write(b);size-=len(b)
+    try:
+        with source.open('rb') as src,result.open('xb') as dst:
+            dst.write(h);pad(dst);copy(src,dst,certoff,certsize);pad(dst);dst.write(tik);pad(dst);dst.write(tmd);pad(dst)
+            copy(src,dst,contentoff,contentsize)
+            if metasize:pad(dst);copy(src,dst,metaoff,metasize)
+        ctr_rehash_tmd(result)
+    except BaseException:
+        result.unlink(missing_ok=True);raise
+
+def ctr_verify_rebuilt_cia(result,parts,version,ids=None):
     actual,v=ctr_cia_parts(result)
     title,_,records=ctr_cia_parts(result,metadata_only=True)
-    if set(actual)!=set(parts) or v!=version:raise ValueError('CIA 콘텐츠 목록 또는 버전 검증 실패')
+    if set(actual)!=set(parts):raise ValueError(f'CIA 콘텐츠 번호 검증 실패: 필요 {sorted(parts)}, 생성 {sorted(actual)}')
+    if v!=version:raise ValueError(f'CIA 버전 검증 실패: 필요 {version}, 생성 {v}')
+    if ids is not None and any(cid!=ids[i] for i,(_,_,cid) in actual.items()):raise ValueError('CIA 콘텐츠 ID 검증 실패')
     for i,(off,n,cid) in actual.items():
         src=parts[i];expected,size=ctr_ncch_header(src);observed,actual_size=ctr_ncch_header(result,off,n)
         if n!=size or actual_size!=size:raise ValueError(f'CIA 콘텐츠 {i} 길이 검증 실패')
@@ -1589,11 +1670,8 @@ def ctr_manual_rebuild(session,out,expected='',progress=None):
                 ctr_run(tool,['-xvtf','romfs',verify.name,'--romfs-dir',check.name],w,[check])
                 if ctr_manual_files(check)!=ctr_manual_files(edit/'ExtractedRomFS'):raise ValueError('재조립 RomFS 검증 실패')
         parts=dict(session['parts']);parts[0]=rebuilt;version=session['version'];result=w/'result.cia'
-        cmd=['-f','cia','-target','t','-ignoresign','-o',result.name,'-major',str(version>>10),'-minor',str((version>>4)&63),'-micro',str(version&15)]
-        for i,p in sorted(parts.items()):cmd+=['-content',f'{p}:{i}:0x{session["ids"][i]:08x}']
         report_progress(progress,'CIA 재조립 중')
-        ctr_run(engines['makerom'],cmd,w,[result])
-        ctr_verify_rebuilt_cia(result,parts,version)
+        ctr_pack_cia(engines['makerom'],w,result,parts,session['ids'],version)
         hashes=file_hashes(result);check_hashes(hashes,expected_hashes(expected))
         try:
             with result.open('rb') as src,out.open('xb') as dst:shutil.copyfileobj(src,dst,4*1024*1024)

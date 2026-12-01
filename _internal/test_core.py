@@ -228,6 +228,18 @@ class Tests(unittest.TestCase):
             result=w/'multi_verified.cia'
             ctr_run(engines['makerom'],['-f','cia','-target','t','-ignoresign','-o',result.name,'-content',source.name+':0:0x0','-content',extra.name+':1:0x1'],w,[result])
             _,ver=ctr_cia_parts(result);ctr_verify_rebuilt_cia(result,{0:source,1:extra},ver)
+            sparse=w/'sparse.cia';sparse_version=0x1234
+            ctr_pack_cia(engines['makerom'],w,sparse,{0:source,2:extra,1025:extra},{0:0x1000,2:0x1002,1025:0x1003},sparse_version)
+            sparse_parts,actual_ver=ctr_cia_parts(sparse)
+            self.assertEqual(set(sparse_parts),{0,2,1025});self.assertEqual(actual_ver,sparse_version)
+            with self.assertRaisesRegex(ValueError,'CIA 버전 검증 실패'):ctr_verify_rebuilt_cia(sparse,{0:source,2:extra,1025:extra},0)
+            with self.assertRaisesRegex(ValueError,'CIA 콘텐츠 번호 검증 실패'):ctr_verify_rebuilt_cia(sparse,{0:source,2:extra},sparse_version)
+            # Exercise full update-to-CIA path with a nonzero major revision.
+            versioned=w/'versioned_update.cia';raw=bytearray(update_cia.read_bytes());tmd_off=ctr_align(0x2020)
+            struct.pack_into('>H',raw,tmd_off+body+0x9c,sparse_version);versioned.write_bytes(raw)
+            updated_cia=w/'updated_cia.cia';ctr_rebuild(sparse,[],w,updated_cia,output_kind='cia',update=versioned)
+            self.assertEqual(ctr_cia_parts(updated_cia)[1],sparse_version)
+            self.assertEqual(set(ctr_cia_parts(updated_cia)[0]),{0,2,1025})
             actual,_=ctr_cia_parts(result);off,n,_=actual[1]
             self.assertEqual(ctr_u(ctr_read(result,off,512),0x118,8),title)
             with result.open('r+b') as f:f.seek(off+n-1);f.write(bytes([ctr_read(result,off+n-1,1)[0]^1]))

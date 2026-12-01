@@ -157,3 +157,7 @@
 - CIA 재조립: makerom이 추가 CFA의 Program ID와 서명을 변경할 때 해당 제한된 헤더 변경만 허용. 본편 및 실제 데이터, 나머지 헤더, TMD SHA-256/버전/길이 검사 유지. 오류에 콘텐츠 인덱스 및 실패 단계 표시. 실제 사용자 CIA는 미검증.
 
 - v0.9.6 배포 완료: b8018e314365555c2017367ea31fd5395c2ffb6c. Windows CI 56개 통과, ZIP/체크섬 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46728004288) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.6). 사용자 실제 CIA의 결과 및 모든 BIOS 변형은 별도 검증 필요.
+
+## v0.9.7
+- CIA 재조립 공통 경로에서 makerom `-ver`로 전체 16비트 버전을 명시. 추가 콘텐츠 번호가 불연속일 때 makerom의 dense contentPath 접근 문제를 회피하도록 연속 임시 번호로 패키징한 후 TMD/헤더 비트맵/티켓 콘텐츠 권한 번호를 원래대로 복원. 본편/추가 콘텐츠의 실제 바이트, ID, TMD SHA-256 및 버전 재검증. 수정된 티켓/TMD는 정식 서명된 자료가 아님.
+- 오류 메시지에서 콘텐츠 번호 불일치와 버전 불일치 분리, 기대값/생성값 표시. 기존 데이터 보존. 메트로이드 프라임 페더레이션 포스 일본판 실제 파일 미검증; 합성 비연속 콘텐츠/비영(非零) 메이저 버전으로 회귀 테스트.
