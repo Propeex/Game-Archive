@@ -161,3 +161,5 @@
 ## v0.9.7
 - CIA 재조립 공통 경로에서 makerom `-ver`로 전체 16비트 버전을 명시. 추가 콘텐츠 번호가 불연속일 때 makerom의 dense contentPath 접근 문제를 회피하도록 연속 임시 번호로 패키징한 후 TMD/헤더 비트맵/티켓 콘텐츠 권한 번호를 원래대로 복원. 본편/추가 콘텐츠의 실제 바이트, ID, TMD SHA-256 및 버전 재검증. 수정된 티켓/TMD는 정식 서명된 자료가 아님.
 - 오류 메시지에서 콘텐츠 번호 불일치와 버전 불일치 분리, 기대값/생성값 표시. 기존 데이터 보존. 메트로이드 프라임 페더레이션 포스 일본판 실제 파일 미검증; 합성 비연속 콘텐츠/비영(非零) 메이저 버전으로 회귀 테스트.
+
+- v0.9.7 배포 완료: 20375c5a533e292f6f381abd0194d47f06ac39bb. Windows CI 56개 통과, ZIP/체크섬 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46729754820) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.7). makerom 버전 비트 손실 재현 및 보정, 비연속 인덱스 합성 업데이트 통합 테스트 통과. 실제 사용자 CIA 결과 미검증.
