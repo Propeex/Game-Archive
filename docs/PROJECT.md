@@ -91,3 +91,5 @@
 - 키는 작업 중 메모리에서만 사용, DB/로그/배포본에 저장하지 않음. 키 내장, 키 검색 또는 다운로드 없음. 원본 CIA 보존, 임시 복호화 파일은 작업 후 제거.
 - NCCH ExHeader/ExeFS/ROMFS superblock 해시 검증 후 기존 업데이트 병합 및 한글패치 연계. 잘못된 키는 작업 중단.
 - 기존 복호화된 본편과 단일 콘텐츠 업데이트 지원 유지. 다중 콘텐츠, DLC, 암호화된 본편, 키 자동 도출 및 실제 상용 게임 호환성은 미지원/미검증. 임시 복호화 CIA는 공식 서명된 설치 파일이 아님.
+
+- v0.7.1 배포 완료: 릴리스 소스 커밋 b6036b1e10816595a75e41d0fb465010d7110221. Windows CI 49개 통과. 합성 CIA/NCCH 복호화 및 잘못된 키 거부 테스트 성공. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46714035351) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.7.1). 실제 상용 게임 및 Common Normal Key 입력 경로의 실사용 미검증.

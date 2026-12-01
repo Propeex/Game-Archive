@@ -1,6 +1,7 @@
 # Changelog
 
-## 0.7.1 — 배포 검증 진행 중
+## 0.7.1 — 2026-12-02 (GitHub 배포 완료)
+- Windows CI 자동 테스트 49개 통과. 합성 암호화 CIA 및 내부 NCCH 복호화, 잘못된 키 거부, 원본 보존 및 업데이트 재구성 검증. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46714035351) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.7.1). ZIP 및 SHA-256 자산 확인. 실제 상용 게임 및 Common Normal Key 입력 경로의 실사용 검증은 미실시.
 - 암호화된 단일 콘텐츠 3DS 업데이트 CIA도 업데이트 탭에 등록 가능. 등록 시 TMD의 Title ID/버전 및 콘텐츠 범위를 검사하며 암호화된 상태 자체로 거부하지 않는다.
 - 적용 시 사용자가 직접 보유한 해당 타이틀의 복호화된 Title Key 또는 티켓에 대응하는 Common Normal Key를 입력하면 CIA 콘텐츠 복호화 및 TMD SHA-256 확인. 내부 NCCH가 암호화된 경우 해당 콘텐츠의 Primary/Secondary Normal Key 입력 필요.
 - 키는 작업 중 메모리에서만 사용, DB/로그/배포본에 저장하지 않음. 키 내장, 키 검색 또는 다운로드 없음. 원본 CIA 보존, 임시 복호화 파일은 작업 후 제거.
