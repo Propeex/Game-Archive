@@ -50,3 +50,9 @@
 - ROM, BIOS, 암호 키 및 실제 한글패치 파일은 포함하지 않음. 테스트에는 합성 데이터만 사용.
 
 - v0.6.0 배포 완료: 릴리스 소스 커밋 7248c35d596a2e60e8c6ec191242a80f81fb90c9; Windows CI 37개 자동 테스트 통과. [빌드](https://github.com/Propeex/Game-Archive/actions/runs/46704239065) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.6.0). 3dstool 및 makerom 배포 ZIP의 SHA-256을 빌드에 고정했다. 패키지에서 별도 키 자료 제외. 실제 상용 게임 구동 및 실기 설치는 미검증.
+
+## v0.6.1 Wii RVZ
+- Wii 원본/한글판 탭에 RVZ를 삽입하면 자동으로 ISO 변환 후 등록. 원본 RVZ는 변경하거나 삭제하지 않음.
+- DolphinTool 2512 공식 Windows x64 배포본을 최초 사용 시 자동 다운로드하여 SHA-256 검증 후 로컬 캐시. 별도 설치나 사용자 설정 불필요. 첫 변환에는 인터넷과 Windows 기본 tar.exe 필요. 프로그램 릴리스 용량/업데이트 허용 목록 유지.
+- 스크럽 없이 변환. RVZ 헤더/ISO 크기/디스크 헤더 검사, 용량 부족 및 변환 실패 시 전체 신규 파일 묶음 롤백. ISO에는 기존 이름 및 발매일 규칙 적용.
+- Wii 이외 기종과 기존 등록 RVZ에는 자동 변환하지 않음. 압축 안의 RVZ는 직접 풀어서 등록.

@@ -4,6 +4,7 @@ Windows용 개인 게임 시리즈·수집·파일 관리 프로그램. 게임�
 
 ## 다운로드 및 개발 상태
 - [최신 릴리스](https://github.com/Propeex/Game-Archive/releases/latest) — Windows ZIP 다운로드.
+- v0.6.1: Wii RVZ 삽입 시 ISO 자동 변환. 최초 사용 시 공식 DolphinTool 자동 다운로드.
 - v0.6.0: 복호화된 3DS/CIA/CXI 내부 RomFS·ExeFS 한글패치 및 재구성, 3DS 도구 내장.
 - v0.5.0: MD5/CRC32/SHA-256, Xdelta 내장, 파일 기반 한글화 상태, 추가 탭 제거, 원작별 복수 추천, ROM 면제 및 목록 색상 개편.
 - Python 3.10~3.13 필요. 압축을 풀고 Game Archive.exe를 실행한다.

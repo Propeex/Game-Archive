@@ -38,6 +38,7 @@ jobs:
         shell: pwsh
         run: |
           $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:GAMEARCHIVE_TEST_DOLPHIN = '1'
           Push-Location _internal
           python -c "from PySide6.QtWidgets import QApplication; import app"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

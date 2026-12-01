@@ -469,3 +469,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+Dolphin 2512: https://dolphin-emu.org/download/release/2512/
+Source/CLI: https://github.com/dolphin-emu/dolphin/tree/2512
+WIA/RVZ header: https://github.com/dolphin-emu/dolphin/blob/2512/Source/Core/DiscIO/WIABlob.h
+Official x64 archive SHA-256: 315a78b30fd9723923634efd426b0ad68d4ec61a4ad579847507f91e2fa12f91
+Checksum reference: https://community.chocolatey.org/packages/dolphin/2512.0.0
+Dolphin is downloaded directly from its official site by the user application; not redistributed in Game Archive ZIP.

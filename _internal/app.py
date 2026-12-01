@@ -363,7 +363,7 @@ class Main(QMainWindow):
         if role=='aux':
             memo,ok=QInputDialog.getText(self,'파일 메모','구동 관련 파일 메모 (선택)')
             if not ok:return
-        self.tab=role;self.run(lambda s:s.import_bundle(id,role,paths,region,memo))
+        self.tab=role;self.run(lambda s:s.import_bundle(id,role,paths,region,memo), 'Wii RVZ 확인 및 ISO 변환 중…' if self.store.get(id)['platform']=='WII' and role in ('original','korean') else '파일 처리 중…')
     def patch_3ds(self,id):
         sources=[p for b in self.store.bundles(id,'original') if self.store.status(b)==2 and len(json.loads(b['manifest']))==1 for p in self.store.bundle_files(b) if p.suffix.lower() in CTR_SOURCE_SUFFIXES]
         bundles=[b for b in self.store.bundles(id,'patch') if self.store.status(b)==2 and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in self.store.bundle_files(b))]
@@ -438,9 +438,9 @@ class Main(QMainWindow):
             with tempfile.TemporaryDirectory() as t:
                 out=Path(t)/('output'+src.suffix);patch_file(src,pat,out,expected);s.import_bundle(id,'korean',[out])
         self.tab='korean';self.run(task)
-    def run(self,fn):
+    def run(self,fn,message='파일 처리 중…'):
         if self.job:return
-        self.centralWidget().setEnabled(False);self.statusBar().showMessage('파일 처리 중…');j=Job(self.store.root,self.store.data,fn);self.job=j;j.failed.connect(self.error);j.success.connect(lambda:self.statusBar().showMessage('완료',5000));j.finished.connect(self.finished);j.start()
+        self.centralWidget().setEnabled(False);self.statusBar().showMessage(message);j=Job(self.store.root,self.store.data,fn);self.job=j;j.failed.connect(self.error);j.success.connect(lambda:self.statusBar().showMessage('완료',5000));j.finished.connect(self.finished);j.start()
     def finished(self):
         j=self.job;self.job=None;self.centralWidget().setEnabled(True);self.refresh(self.selected);j.deleteLater()
     def signature(self):

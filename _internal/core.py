@@ -2,7 +2,7 @@ from legacy import *
 from platforms import PLATFORMS, BIOS, OPTIONAL, ALL_REQUIRED
 import hashlib, datetime, tempfile, subprocess, json, time, shlex
 from contextlib import closing, contextmanager
-import zlib, base64, io, zipfile
+import zlib, base64, io, zipfile, urllib.request
 from pathlib import Path
 
 HASH_LENGTHS={'md5':32,'crc32':8,'sha256':64}
@@ -300,6 +300,7 @@ class Store(Archive):
         if warnings: raise ValueError('연결 파일 누락: '+'; '.join(warnings[:5]))
         if role in ('original','korean') and pinfo.get('ext') and not any(p.suffix.lower().lstrip('.') in pinfo['ext']+['zip','7z','rar'] for p in plan):raise ValueError('해당 기종의 알려진 게임 파일 형식이 아닙니다.')
         if role=='original' and region not in ('일본','북미','유럽','세계','한국'):raise ValueError('지역을 선택하세요.')
+        rvz={k:rvz_header(src) for k,src in plan.items() if code=='WII' and role in ('original','korean') and src.suffix.lower()=='.rvz'}
         hashes=sorted(digest(src) for src in plan.values())
         for b in self.bundles(id,role):
             stored=self.db.execute('SELECT hashes FROM source_hashes WHERE bundle=?',(b['id'],)).fetchone()
@@ -317,24 +318,36 @@ class Store(Archive):
                 mapping={k:Path(base+(f' ({stems.index(k.stem)+1})' if k.stem in stems and len(stems)>1 else '')+k.suffix.lower()) for k in plan}
                 if len({str(x).casefold() for x in mapping.values()})!=len(mapping):mapping={k:k for k in plan}
         try:
-            for k,src in plan.items():
-                dst=root/mapping[k]; dst.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(src,dst)
-                if k.suffix.lower() in ('.cue','.m3u','.m3u8') and any(x!=y for x,y in mapping.items()):
-                    text=read_descriptor(src)
-                    names={old.name.casefold():new.name for old,new in mapping.items() if old!=new}
-                    if names:
-                        pattern='|'.join(re.escape(n) for n in sorted(names,key=len,reverse=True))
-                        text=re.sub(pattern,lambda m:names[m.group(0).casefold()],text,flags=re.I)
-                    if k.suffix.lower()=='.cue':
-                        # Ensure FILE operands containing spaces are quoted.
-                        text=re.sub(r'^(\s*FILE\s+)(?!")(.*?)(\s+(?:BINARY|MOTOROLA|WAVE|MP3|AIFF)\s*)$',lambda m:m[1]+'"'+m[2].strip()+'"'+m[3],text,flags=re.I|re.M)
-                    dst.write_text(text,encoding='utf-8')
-                stamp(dst,row['year'],row['month'],row['day'])
+            for k in rvz:mapping[k]=mapping[k].with_suffix('.iso')
+            if len({str(x).casefold() for x in mapping.values()})!=len(mapping):raise ValueError('ISO 변환 후 파일 이름이 겹칩니다. 파일을 나누어 등록하세요.')
+            if rvz:
+                needed=sum(rvz[k][0] if k in rvz else p.stat().st_size for k,p in plan.items())
+                if shutil.disk_usage(root).free<needed:raise ValueError(f'ISO 변환에 필요한 저장 공간이 부족합니다. 필요: {needed/1024**3:.2f} GiB')
+            with (dolphin_tool(self.data) if rvz else no_dolphin()) as tool:
+                for k,src in plan.items():
+                    dst=root/mapping[k];dst.parent.mkdir(parents=True,exist_ok=True)
+                    if k in rvz:rvz_to_iso(tool,src,dst,rvz[k])
+                    else:shutil.copy2(src,dst)
+                    if k.suffix.lower() in ('.cue','.m3u','.m3u8') and any(x!=y for x,y in mapping.items()):
+                        text=read_descriptor(src)
+                        names={old.name.casefold():new.name for old,new in mapping.items() if old!=new}
+                        if names:
+                            pattern='|'.join(re.escape(n) for n in sorted(names,key=len,reverse=True))
+                            text=re.sub(pattern,lambda m:names[m.group(0).casefold()],text,flags=re.I)
+                        if k.suffix.lower()=='.cue':
+                            # Ensure FILE operands containing spaces are quoted.
+                            text=re.sub(r'^(\s*FILE\s+)(?!")(.*?)(\s+(?:BINARY|MOTOROLA|WAVE|MP3|AIFF)\s*)$',lambda m:m[1]+'"'+m[2].strip()+'"'+m[3],text,flags=re.I|re.M)
+                        dst.write_text(text,encoding='utf-8')
+                    stamp(dst,row['year'],row['month'],row['day'])
             for p in regular_files(root):
                 for ref in references(p):
                     q=relative_ref(p,ref,root)
                     if not q or not q.is_file():raise ValueError(f'{p.name}: 파일 참조를 보존하지 못했습니다.')
             manifest={p.relative_to(root).as_posix():digest(p) for p in regular_files(root)}
+            if rvz:
+                for old in self.bundles(id,role):
+                    if self.status(old)==2 and sorted(json.loads(old['manifest']).values())==sorted(manifest.values()):
+                        raise ValueError('동일한 ISO 파일 묶음이 이미 등록되어 있습니다.')
             with self.db:
                 self.db.execute('INSERT INTO bundles VALUES(?,?,?,?,?,?,0)',(bid,id,role,region,memo,json.dumps(manifest,ensure_ascii=False))); self.db.execute('INSERT INTO source_hashes VALUES(?,?)',(bid,json.dumps(hashes))); self.db.execute('INSERT OR IGNORE INTO tabs VALUES(?,?)',(id,role))
             return bid
@@ -787,3 +800,76 @@ def digest_prefix(path,length):
             if not b:raise ValueError('파티션이 잘렸습니다.')
             h.update(b);length-=len(b)
     return h.hexdigest()
+
+
+# Wii RVZ conversion. Fetch only the pinned official Dolphin distribution on demand,
+# keeping the release ZIP small and compatible with older update size limits.
+DOLPHIN_URL='https://dl.dolphin-emu.org/releases/2512/dolphin-2512-x64.7z'
+DOLPHIN_SHA256='315a78b30fd9723923634efd426b0ad68d4ec61a4ad579847507f91e2fa12f91'
+DOLPHIN_LIMIT=64*1024**2
+
+def rvz_header(src):
+    src=Path(src)
+    with src.open('rb') as f:
+        h=f.read(0x48)
+        if len(h)!=0x48 or h[:4]!=b'RVZ\x01' or hashlib.sha1(h[:0x34]).digest()!=h[0x34:]:raise ValueError('유효한 RVZ 헤더가 아닙니다.')
+        n=int.from_bytes(h[0xc:0x10],'big')
+        if not 0x90<=n<=4096:raise ValueError('지원하지 않는 RVZ 헤더 크기')
+        h2=f.read(n)
+    size=int.from_bytes(h[0x24:0x2c],'big')
+    if int.from_bytes(h[0x2c:0x34],'big')!=src.stat().st_size or len(h2)!=n or hashlib.sha1(h2).digest()!=h[0x10:0x24]:raise ValueError('손상된 RVZ 파일입니다.')
+    disc=h2[0x10:0x90]
+    if disc[0x18:0x1c]!=b'\x5d\x1c\x9e\xa3':raise ValueError('Wii 디스크 RVZ만 자동 변환합니다.')
+    if not 0x80<=size<=16*1024**3:raise ValueError('지원하지 않는 Wii ISO 크기')
+    return size,disc
+
+@contextmanager
+def no_dolphin():
+    yield None
+
+def dolphin_archive(data):
+    cache=Path(data)/'Tools'/'Dolphin-2512';cache.mkdir(parents=True,exist_ok=True)
+    archive=cache/'dolphin-2512-x64.7z'
+    if archive.is_file() and digest(archive)==DOLPHIN_SHA256:return archive
+    fd,name=tempfile.mkstemp(prefix='download-',suffix='.7z',dir=cache);os.close(fd);temp=Path(name)
+    try:
+        req=urllib.request.Request(DOLPHIN_URL,headers={'User-Agent':'GameArchive/0.6.1'})
+        total=0
+        with urllib.request.urlopen(req,timeout=60) as response,temp.open('wb') as out:
+            while True:
+                chunk=response.read(1024*1024)
+                if not chunk:break
+                total+=len(chunk)
+                if total>DOLPHIN_LIMIT:raise ValueError('Dolphin 다운로드 크기 제한 초과')
+                out.write(chunk)
+        if digest(temp)!=DOLPHIN_SHA256:raise ValueError('Dolphin 다운로드 SHA-256 불일치')
+        os.replace(temp,archive);return archive
+    finally:temp.unlink(missing_ok=True)
+
+@contextmanager
+def dolphin_tool(data):
+    if os.name!='nt':raise ValueError('자동 RVZ 변환은 Windows x64에서 지원합니다.')
+    # Windows built-in bsdtar supports 7z. No separate package installer or system changes.
+    tar=Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'tar.exe'
+    if not tar.is_file():raise ValueError('Windows 기본 tar.exe가 필요합니다.')
+    archive=dolphin_archive(data)
+    with tempfile.TemporaryDirectory(prefix='GameArchiveDolphin-') as tmp:
+        folder=Path(tmp)
+        p=subprocess.run([str(tar),'-xf',str(archive),'-C',str(folder)],capture_output=True,timeout=300,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        if p.returncode:raise ValueError('공식 Dolphin 압축 해제 실패: '+p.stderr.decode(errors='replace')[-500:])
+        tools=list(folder.rglob('DolphinTool.exe'))
+        if len(tools)!=1 or not inside(tools[0],folder):raise ValueError('DolphinTool을 찾을 수 없습니다.')
+        yield tools[0]
+
+def rvz_to_iso(tool,source,dest,info=None):
+    source,dest=Path(source).resolve(),Path(dest).resolve()
+    if dest.exists() or dest==source:raise FileExistsError(str(dest))
+    size,header=info or rvz_header(source)
+    try:
+        with tempfile.TemporaryDirectory(prefix='GameArchiveDolphinUser-') as user:
+            p=subprocess.run([str(tool),'convert','-i',str(source),'-o',str(dest),'-f','iso','-u',user],cwd=str(Path(tool).parent),capture_output=True,timeout=7200,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        if p.returncode or not dest.is_file():raise ValueError('RVZ → ISO 변환 실패: '+(p.stdout+p.stderr).decode(errors='replace')[-800:])
+        with dest.open('rb') as f:actual=f.read(0x80)
+        if dest.stat().st_size!=size or actual!=header:raise ValueError('변환된 ISO의 크기 또는 디스크 헤더가 원본 RVZ와 다릅니다.')
+    except Exception:
+        dest.unlink(missing_ok=True);raise

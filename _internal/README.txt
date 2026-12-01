@@ -1,4 +1,4 @@
-Game Archive v0.6.0 | Windows 10/11 x64 development preview
+Game Archive v0.6.1 | Windows 10/11 x64 development preview
 GitHub: https://github.com/Propeex/Game-Archive
 Releases: https://github.com/Propeex/Game-Archive/releases
 
@@ -57,3 +57,10 @@ Xdelta: https://github.com/jmacd/xdelta/releases/tag/v3.2.2 (Apache-2.0 및 업�
 - ROM, BIOS, 암호 키 및 실제 한글패치 파일은 포함하지 않음. 테스트에는 합성 데이터만 사용.
 
 참고: 사용자가 제공한 네이버 원문은 접근 제한으로 직접 읽지 못했으며, 원문을 인용한 자료와 공식 도구 도움말 및 공개 형식 문서를 활용했다. [3dstool](https://github.com/dnasdw/3dstool) / [Project_CTR](https://github.com/3DSGuy/Project_CTR).
+
+## Game Archive v0.6.1
+
+- Wii 원본/한글판 탭에 RVZ를 삽입하면 자동으로 ISO 변환 후 등록. 원본 RVZ는 변경하거나 삭제하지 않음.
+- DolphinTool 2512 공식 Windows x64 배포본을 최초 사용 시 자동 다운로드하여 SHA-256 검증 후 로컬 캐시. 별도 설치나 사용자 설정 불필요. 첫 변환에는 인터넷과 Windows 기본 tar.exe 필요. 프로그램 릴리스 용량/업데이트 허용 목록 유지.
+- 스크럽 없이 변환. RVZ 헤더/ISO 크기/디스크 헤더 검사, 용량 부족 및 변환 실패 시 전체 신규 파일 묶음 롤백. ISO에는 기존 이름 및 발매일 규칙 적용.
+- Wii 이외 기종과 기존 등록 RVZ에는 자동 변환하지 않음. 압축 안의 RVZ는 직접 풀어서 등록.

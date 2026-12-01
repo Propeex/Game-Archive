@@ -189,4 +189,47 @@ class Tests(unittest.TestCase):
         self.assertEqual(set(ctr_cia_parts(cia)[0]),{0})
         out2=w/'repatched.cia';ctr_rebuild(cia,[patch],w,out2,output_kind='cia')
         self.assertEqual(set(ctr_cia_parts(out2)[0]),{0})
+    def test_wii_rvz_import(self):
+        from unittest.mock import patch
+        w=self.s.create('game','Wii 테스트',self.series,2007,'WII')
+        source=self.base/'disc.rvz';source.write_bytes(b'compressed fixture')
+        def convert(tool,src,dst,info):
+            dst.write_bytes(b'iso fixture')
+        with patch('core.rvz_header',return_value=(11,b'')),patch('core.dolphin_tool',side_effect=lambda data:no_dolphin()),patch('core.rvz_to_iso',side_effect=convert):
+            self.s.import_bundle(w,'original',[source],'일본')
+            b=self.s.bundles(w,'original')[0];p=self.s.bundle_files(b)[0]
+            self.assertEqual(p.name,'Wii 테스트.iso');self.assertEqual(p.read_bytes(),b'iso fixture')
+            self.assertEqual(source.read_bytes(),b'compressed fixture')
+            self.assertEqual(datetime.datetime.fromtimestamp(p.stat().st_mtime).year,2007)
+            with self.assertRaises(ValueError):self.s.import_bundle(w,'original',[source],'일본')
+            self.s.import_bundle(w,'korean',[source])
+            self.assertEqual(self.s.bundle_files(self.s.bundles(w,'korean')[0])[0].name,'Wii 테스트 한글판.iso')
+        g=self.s.create('game','GC 테스트',self.series,2004,'GC')
+        self.s.import_bundle(g,'original',[source],'일본')
+        self.assertEqual(self.s.bundle_files(self.s.bundles(g)[0])[0].suffix,'.rvz')
+    def test_wii_rvz_failure_rollback(self):
+        from unittest.mock import patch
+        w=self.s.create('game','Wii 테스트',self.series,2007,'WII')
+        source=self.base/'disc.rvz';source.write_bytes(b'original')
+        def fail(tool,src,dst,info):
+            dst.write_bytes(b'partial')
+            raise ValueError('conversion failed')
+        with patch('core.rvz_header',return_value=(100,b'')),patch('core.dolphin_tool',side_effect=lambda data:no_dolphin()),patch('core.rvz_to_iso',side_effect=fail):
+            with self.assertRaises(ValueError):self.s.import_bundle(w,'original',[source],'일본')
+        self.assertFalse(self.s.bundles(w));self.assertFalse(regular_files(self.s.role_path(w,'original')));self.assertEqual(source.read_bytes(),b'original')
+        with self.assertRaises(ValueError):rvz_header(source)
+    @unittest.skipUnless(os.name=='nt' and os.environ.get('GAMEARCHIVE_TEST_DOLPHIN')=='1','Windows native Dolphin test')
+    def test_wii_native_rvz_roundtrip(self):
+        # Synthetic Wii disc header and empty partition table; no commercial game content.
+        iso=self.base/'fixture.iso';raw=bytearray(2*1024*1024)
+        raw[:6]=b'GAWE01';raw[0x18:0x1c]=b'\x5d\x1c\x9e\xa3';raw[0x20:0x2d]=b'Archive test\x00'
+        raw[0x100000:0x100010]=b'fixture payload!'
+        iso.write_bytes(raw);rvz=self.base/'fixture.rvz'
+        with dolphin_tool(self.s.data) as tool:
+            with tempfile.TemporaryDirectory() as user:
+                p=subprocess.run([str(tool),'convert','-i',str(iso),'-o',str(rvz),'-f','rvz','-b','131072','-c','zstd','-l','5','-u',user],cwd=str(tool.parent),capture_output=True,timeout=300)
+            self.assertEqual(p.returncode,0,(p.stdout+p.stderr).decode(errors='replace'))
+            self.assertEqual(rvz_header(rvz)[0],len(raw))
+            out=self.base/'restored.iso';rvz_to_iso(tool,rvz,out)
+            self.assertEqual(digest(iso),digest(out))
 if __name__=='__main__':unittest.main(verbosity=2)
