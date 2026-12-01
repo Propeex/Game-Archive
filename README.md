@@ -14,7 +14,7 @@ Windows용 개인 게임 시리즈·수집·파일 관리 프로그램. 게임�
 - v0.6.0: 복호화된 3DS/CIA/CXI 내부 RomFS·ExeFS 한글패치 및 재구성, 3DS 도구 내장.
 - v0.5.0: MD5/CRC32/SHA-256, Xdelta 내장, 파일 기반 한글화 상태, 추가 탭 제거, 원작별 복수 추천, ROM 면제 및 목록 색상 개편.
 - Python 3.10~3.13 필요. 압축을 풀고 Game Archive.exe를 실행한다.
-- v0.8.0 Windows CI 자동 테스트 49개 통과, 빌드 및 릴리스 성공. ZIP/체크섬 업로드 확인.
+- v0.9.0 Windows CI 테스트, 빌드 및 릴리스 성공. ZIP/체크섬 업로드 확인.
 - 네이티브 Windows 탐색기 드래그, 시작 시간 및 설치 용량 실측, 자동 업데이트 후 재시작은 실환경 확인이 필요하다.
 - 새 대화에서 [AGENTS.md](AGENTS.md), [docs/PROJECT.md](docs/PROJECT.md), [CHANGELOG.md](CHANGELOG.md)를 읽고 이어간다.
 
