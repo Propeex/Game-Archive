@@ -34,4 +34,21 @@ class UITests(unittest.TestCase):
         self.assertFalse(any('추천 버전 (' in x.text() and x.isVisibleTo(self.w) for x in self.w.findChildren(QPushButton)))
         e=Editor(self.w,'game',self.s.get(a));self.assertFalse(hasattr(e,'official'));self.assertFalse(hasattr(e,'fan'));self.assertFalse(e.no_rom.isChecked());e.no_rom.setChecked(True);self.assertFalse(e.values()['rom_required'])
         self.assertEqual(game_color(2,False),'#ececec');self.assertEqual(game_color(0,False),'#e47b7b');self.assertEqual(game_color(0,True),'#77bd96')
+    def test_progress_ui(self):
+        from PySide6.QtWidgets import QProgressBar
+        from PySide6.QtCore import QEventLoop,QTimer
+        import threading
+        gate=threading.Event()
+        def task(store):
+            store.progress('RVZ → ISO 변환',50,100)
+            gate.wait(5)
+        self.w.run(task)
+        loop=QEventLoop();QTimer.singleShot(200,loop.quit);loop.exec()
+        try:
+            self.assertEqual(self.w.progress_bar.value(),500);self.assertEqual(self.w.progress_bar.format(),'50.0%')
+            self.w.show_progress('등록 중',0,0);self.assertEqual(self.w.progress_bar.maximum(),0)
+        finally:
+            job=self.w.job;gate.set()
+            if job:job.wait(5000)
+            self.app.processEvents()
 if __name__=='__main__':unittest.main()

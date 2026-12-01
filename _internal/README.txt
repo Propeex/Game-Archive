@@ -1,4 +1,4 @@
-Game Archive v0.6.2 | Windows 10/11 x64 development preview
+Game Archive v0.6.3 | Windows 10/11 x64 development preview
 GitHub: https://github.com/Propeex/Game-Archive
 Releases: https://github.com/Propeex/Game-Archive/releases
 
@@ -73,3 +73,10 @@ Xdelta: https://github.com/jmacd/xdelta/releases/tag/v3.2.2 (Apache-2.0 및 업�
 - 기존 관리된 원본/한글판 이름을 최초 화면 로딩 시 자동 변경. DB 백업, CUE/M3U 참조 갱신, 휴지통 포함. 고정 파일명 포맷과 불완전/충돌/비정형 묶음은 안전을 위해 보존하고 안내.
 
 실제 사용자 파일과 Windows 탐색기 드래그/자동 업데이트 실환경 테스트는 별도 필요.
+
+## Game Archive v0.6.3
+
+- Wii RVZ 자동 ISO 변환 시 하단 실시간 진행 표시: 현재 단계, 파일명, 처리량/전체 크기, 백분율 및 측정 가능한 경우 속도/현재 단계 예상 잔여 시간.
+- 원본 SHA-256, DolphinTool 다운로드/검증/압축 해제, 변환, 결과 SHA-256, 라이브러리 등록을 구분. 변환 진행률은 ISO 출력 파일 크기 기반 추정치이며 검증 완료 전 작업 완료로 표시하지 않는다.
+- 해시 계산 읽기 버퍼를 4 MiB로 변경. 기존 무스크럽 변환, 검증, 중복 검사 및 원본 보존 유지. 실제 대용량 상용 게임의 속도 향상은 측정하지 않음.
+- 크기를 알 수 없는 단계는 퍼센트 대신 동작 중 표시. 다른 파일 등록 작업에도 단계 표시 적용.

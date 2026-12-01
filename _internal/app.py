@@ -108,11 +108,11 @@ class Tree(QTreeWidget):
         self.owner.act(lambda:self.owner.store.move(id,parent),id)
 
 class Job(QThread):
-    success=Signal();failed=Signal(str)
+    success=Signal();failed=Signal(str);progress=Signal(str,object,object)
     def __init__(self,root,data,fn):super().__init__();self.root=root;self.data=data;self.fn=fn
     def run(self):
         s=None
-        try:s=Store(self.root,self.data);self.fn(s);self.success.emit()
+        try:s=Store(self.root,self.data);s.progress=self.progress.emit;self.fn(s);self.success.emit()
         except Exception as e:self.failed.emit(str(e))
         finally:
             if s:s.db.close()
@@ -458,9 +458,38 @@ class Main(QMainWindow):
         self.tab='korean';self.run(task)
     def run(self,fn,message='파일 처리 중…'):
         if self.job:return
-        self.centralWidget().setEnabled(False);self.statusBar().showMessage(message);j=Job(self.store.root,self.store.data,fn);self.job=j;j.failed.connect(self.error);j.success.connect(lambda:self.statusBar().showMessage('완료',5000));j.finished.connect(self.finished);j.start()
+        self.centralWidget().setEnabled(False);self.statusBar().clearMessage()
+        self.progress_panel=QWidget();layout=QVBoxLayout(self.progress_panel);layout.setContentsMargins(12,5,12,5);layout.setSpacing(4)
+        self.progress_label=QLabel(message);self.progress_label.setWordWrap(True);layout.addWidget(self.progress_label)
+        self.progress_bar=QProgressBar();self.progress_bar.setRange(0,0);self.progress_bar.setTextVisible(True);layout.addWidget(self.progress_bar)
+        self.progress_detail=QLabel('작업 준비 중');layout.addWidget(self.progress_detail)
+        self.statusBar().addPermanentWidget(self.progress_panel,1)
+        self.progress_stage=None;self.progress_started=time.monotonic()
+        j=Job(self.store.root,self.store.data,fn);self.job=j;j.progress.connect(self.show_progress);j.failed.connect(self.job_error);j.success.connect(lambda:self.statusBar().showMessage('완료',5000));j.finished.connect(self.finished);j.start()
+    def job_error(self,message):
+        self.statusBar().showMessage('작업 실패',5000);self.error(message)
+    def show_progress(self,stage,done,total):
+        if not self.job:return
+        now=time.monotonic()
+        if stage!=self.progress_stage or done<getattr(self,'progress_done',0):
+            self.progress_stage=stage;self.progress_started=now;self.progress_base=done
+        self.progress_done=done;self.progress_label.setText(stage)
+        if total>0:
+            value=min(1000,max(0,done*1000//total))
+            self.progress_bar.setRange(0,1000);self.progress_bar.setValue(value)
+            self.progress_bar.setFormat(f'{value/10:.1f}%')
+            elapsed=now-self.progress_started;rate=(done-self.progress_base)/elapsed if elapsed>0 else 0
+            detail=f'{done/1024**2:,.1f} / {total/1024**2:,.1f} MiB'
+            if elapsed>=2 and rate>0 and done<total:
+                seconds=int((total-done)/rate)
+                detail+=f'  ·  {rate/1024**2:.1f} MiB/s  ·  현재 단계 남은 시간 약 {seconds//60}분 {seconds%60:02d}초'
+            self.progress_detail.setText(detail)
+        else:
+            self.progress_bar.setRange(0,0);self.progress_detail.setText(f'{done/1024**2:,.1f} MiB 처리' if done else '처리 중…')
     def finished(self):
-        j=self.job;self.job=None;self.centralWidget().setEnabled(True);self.refresh(self.selected);j.deleteLater()
+        j=self.job;self.job=None
+        self.statusBar().removeWidget(self.progress_panel);self.progress_panel.deleteLater()
+        self.centralWidget().setEnabled(True);self.refresh(self.selected);j.deleteLater()
     def signature(self):
         rows=[]
         for b in self.store.bundles():
@@ -507,7 +536,7 @@ class Main(QMainWindow):
         try:self.store.backup();self.store.db.close();e.accept()
         except Exception as ex:self.error(ex);e.ignore()
 
-STYLE='''QWidget {background:#212121;color:#ececec;font-family:"Malgun Gothic","Segoe UI",sans-serif;font-size:13px;} QLabel#brand{font-size:21px;font-weight:700;color:#ededed;letter-spacing:1px;} QLabel#heading{font-size:29px;font-weight:700;padding:9px 0;} QLineEdit,QComboBox,QTreeWidget,QListWidget{background:#292929;border:1px solid #414141;border-radius:6px;padding:6px;selection-background-color:#505050;} QTreeWidget{background:#292929;padding:0;outline:0;} QTreeWidget::item{height:29px;border:0;background:#292929;} QTreeWidget::item:selected{background:#383838;color:#ffffff;border:0;outline:0;} QTreeWidget::item:focus{outline:0;} QTreeWidget::item:hover:!selected{background:#292929;} QTreeWidget::branch{background:#292929;border:0;border-image:none;image:none;} QTreeWidget::branch:selected{background:#292929;} QTreeWidget::branch:has-children:closed{image:url(@ASSET@/chevron-right.svg);} QTreeWidget::branch:has-children:open{image:url(@ASSET@/chevron-down.svg);} QPushButton{background:#303030;border:1px solid #454545;border-radius:7px;padding:8px 12px;} QPushButton:hover{background:#414141;} QPushButton#archiveOnly:checked{background:#505050;border:1px solid #9c9c9c;} QPushButton:disabled{color:#777;background:#262626;} QPushButton::menu-indicator{image:none;width:0;} QComboBox::drop-down{border:0;width:18px;} QComboBox::down-arrow{image:url(@ASSET@/chevron-down.svg);width:12px;height:12px;} QGroupBox{border:1px solid #444;border-radius:8px;margin-top:15px;padding:12px;} QTabWidget::pane{border:1px solid #414141;border-radius:7px;padding:8px;} QTabBar::tab{background:#292929;padding:10px 15px;border-radius:5px;} QTabBar::tab:selected{background:#464646;color:#fff;} QFrame#drop{border:1px dashed #575757;border-radius:9px;} QFrame#filled{border:0;} QFrame#filecard{border:1px solid #454545;border-radius:8px;background:#292929;} QFrame#filecard QLabel{background:transparent;} QSplitter::handle{background:#383838;width:2px;} QMenu,QAbstractItemView{background:#292929;border:1px solid #444;outline:0;} QMenu::item:selected,QAbstractItemView::item:selected{background:#484848;} QScrollBar:vertical{background:#222;width:10px;} QScrollBar:horizontal{background:#222;height:10px;} QScrollBar::handle{background:#555;border-radius:4px;min-height:25px;min-width:25px;} QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;}'''.replace('@ASSET@',Path(__file__).parent.as_posix())
+STYLE='''QWidget {background:#212121;color:#ececec;font-family:"Malgun Gothic","Segoe UI",sans-serif;font-size:13px;} QLabel#brand{font-size:21px;font-weight:700;color:#ededed;letter-spacing:1px;} QLabel#heading{font-size:29px;font-weight:700;padding:9px 0;} QLineEdit,QComboBox,QTreeWidget,QListWidget{background:#292929;border:1px solid #414141;border-radius:6px;padding:6px;selection-background-color:#505050;} QTreeWidget{background:#292929;padding:0;outline:0;} QTreeWidget::item{height:29px;border:0;background:#292929;} QTreeWidget::item:selected{background:#383838;color:#ffffff;border:0;outline:0;} QTreeWidget::item:focus{outline:0;} QTreeWidget::item:hover:!selected{background:#292929;} QTreeWidget::branch{background:#292929;border:0;border-image:none;image:none;} QTreeWidget::branch:selected{background:#292929;} QTreeWidget::branch:has-children:closed{image:url(@ASSET@/chevron-right.svg);} QTreeWidget::branch:has-children:open{image:url(@ASSET@/chevron-down.svg);} QPushButton{background:#303030;border:1px solid #454545;border-radius:7px;padding:8px 12px;} QPushButton:hover{background:#414141;} QProgressBar{background:#292929;border:1px solid #454545;border-radius:5px;text-align:center;min-height:20px;} QProgressBar::chunk{background:#656565;border-radius:4px;} QPushButton#archiveOnly:checked{background:#505050;border:1px solid #9c9c9c;} QPushButton:disabled{color:#777;background:#262626;} QPushButton::menu-indicator{image:none;width:0;} QComboBox::drop-down{border:0;width:18px;} QComboBox::down-arrow{image:url(@ASSET@/chevron-down.svg);width:12px;height:12px;} QGroupBox{border:1px solid #444;border-radius:8px;margin-top:15px;padding:12px;} QTabWidget::pane{border:1px solid #414141;border-radius:7px;padding:8px;} QTabBar::tab{background:#292929;padding:10px 15px;border-radius:5px;} QTabBar::tab:selected{background:#464646;color:#fff;} QFrame#drop{border:1px dashed #575757;border-radius:9px;} QFrame#filled{border:0;} QFrame#filecard{border:1px solid #454545;border-radius:8px;background:#292929;} QFrame#filecard QLabel{background:transparent;} QSplitter::handle{background:#383838;width:2px;} QMenu,QAbstractItemView{background:#292929;border:1px solid #444;outline:0;} QMenu::item:selected,QAbstractItemView::item:selected{background:#484848;} QScrollBar:vertical{background:#222;width:10px;} QScrollBar:horizontal{background:#222;height:10px;} QScrollBar::handle{background:#555;border-radius:4px;min-height:25px;min-width:25px;} QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;}'''.replace('@ASSET@',Path(__file__).parent.as_posix())
 
 def main():
     if sys.platform=='win32':

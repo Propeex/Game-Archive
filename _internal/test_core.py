@@ -193,9 +193,9 @@ class Tests(unittest.TestCase):
         from unittest.mock import patch
         w=self.s.create('game','Wii 테스트',self.series,2007,'WII')
         source=self.base/'disc.rvz';source.write_bytes(b'compressed fixture')
-        def convert(tool,src,dst,info):
+        def convert(tool,src,dst,info,progress=None,stage=''):
             dst.write_bytes(b'iso fixture')
-        with patch('core.rvz_header',return_value=(11,b'')),patch('core.dolphin_tool',side_effect=lambda data:no_dolphin()),patch('core.rvz_to_iso',side_effect=convert):
+        with patch('core.rvz_header',return_value=(11,b'')),patch('core.dolphin_tool',side_effect=lambda data,progress=None:no_dolphin()),patch('core.rvz_to_iso',side_effect=convert):
             self.s.import_bundle(w,'original',[source],'일본')
             b=self.s.bundles(w,'original')[0];p=self.s.bundle_files(b)[0]
             self.assertEqual(p.name,'Wii 테스트 일본판.iso');self.assertEqual(p.read_bytes(),b'iso fixture')
@@ -211,10 +211,10 @@ class Tests(unittest.TestCase):
         from unittest.mock import patch
         w=self.s.create('game','Wii 테스트',self.series,2007,'WII')
         source=self.base/'disc.rvz';source.write_bytes(b'original')
-        def fail(tool,src,dst,info):
+        def fail(tool,src,dst,info,progress=None,stage=''):
             dst.write_bytes(b'partial')
             raise ValueError('conversion failed')
-        with patch('core.rvz_header',return_value=(100,b'')),patch('core.dolphin_tool',side_effect=lambda data:no_dolphin()),patch('core.rvz_to_iso',side_effect=fail):
+        with patch('core.rvz_header',return_value=(100,b'')),patch('core.dolphin_tool',side_effect=lambda data,progress=None:no_dolphin()),patch('core.rvz_to_iso',side_effect=fail):
             with self.assertRaises(ValueError):self.s.import_bundle(w,'original',[source],'일본')
         self.assertFalse(self.s.bundles(w));self.assertFalse(regular_files(self.s.role_path(w,'original')));self.assertEqual(source.read_bytes(),b'original')
         with self.assertRaises(ValueError):rvz_header(source)
@@ -230,8 +230,11 @@ class Tests(unittest.TestCase):
                 p=subprocess.run([str(tool),'convert','-i',str(iso),'-o',str(rvz),'-f','rvz','-b','131072','-c','zstd','-l','5','-u',user],cwd=str(tool.parent),capture_output=True,timeout=300)
             self.assertEqual(p.returncode,0,(p.stdout+p.stderr).decode(errors='replace'))
             self.assertEqual(rvz_header(rvz)[0],len(raw))
-            out=self.base/'restored.iso';rvz_to_iso(tool,rvz,out)
+            out=self.base/'restored.iso';events=[]
+            rvz_to_iso(tool,rvz,out,progress=lambda *a:events.append(a))
             self.assertEqual(digest(iso),digest(out))
+            self.assertEqual(events[0][1:],(0,len(raw)));self.assertEqual(events[-1][1:],(len(raw),len(raw)))
+            self.assertTrue(all(a[1]<=b[1] for a,b in zip(events,events[1:])))
     def test_all_bios_required(self):
         from unittest.mock import patch
         p=self.base/'first.bin';p.write_bytes(b'one');q=self.base/'second.bin';q.write_bytes(b'two')
@@ -270,4 +273,9 @@ class Tests(unittest.TestCase):
         with self.s.db:self.s.db.execute('UPDATE bundles SET manifest=? WHERE id=?',(json.dumps({f.name:digest(f) for f in regular_files(root)}),b['id']))
         self.assertEqual(self.s.migrate_rom_names(),(1,[]))
         b=self.s.bundles(g,'korean')[0];self.assertEqual(self.s.status(b,True),2);self.assertIn('디스크.bin',(root/'디스크.cue').read_text(encoding='utf-8'))
+    def test_hash_progress(self):
+        p=self.base/'data.bin';p.write_bytes(b'a'*5000000);events=[]
+        self.assertEqual(digest(p,progress=lambda *args:events.append(args)),hashlib.sha256(p.read_bytes()).hexdigest())
+        self.assertEqual(events[0][1:],(0,p.stat().st_size));self.assertEqual(events[-1][1:],(p.stat().st_size,p.stat().st_size))
+        self.assertTrue(all(a[1]<=b[1] for a,b in zip(events,events[1:])))
 if __name__=='__main__':unittest.main(verbosity=2)

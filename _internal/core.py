@@ -13,12 +13,21 @@ def file_hashes(p):
             md.update(b); sha.update(b); crc=zlib.crc32(b,crc)
     return {'md5':md.hexdigest(),'crc32':f'{crc & 0xffffffff:08x}','sha256':sha.hexdigest()}
 
-def digest(p,method='sha256'):
+def report_progress(progress,stage,done=0,total=0):
+    if progress:progress(stage,int(done),int(total))
+
+def digest(p,method='sha256',progress=None,stage='SHA-256 검사'):
     method=method.lower()
     if method=='crc32':return file_hashes(p)[method]
-    h=hashlib.new(method)
-    with Path(p).open('rb') as f:
-        for b in iter(lambda:f.read(1024*1024),b''): h.update(b)
+    h=hashlib.new(method);p=Path(p);total=p.stat().st_size;done=0;last=0
+    report_progress(progress,stage,0,total)
+    with p.open('rb') as f:
+        for b in iter(lambda:f.read(4*1024*1024),b''):
+            h.update(b);done+=len(b)
+            now=time.monotonic()
+            if progress and now-last>=0.25:
+                report_progress(progress,stage,done,total);last=now
+    report_progress(progress,stage,done,total)
     return h.hexdigest()
 
 def expected_hashes(values):
@@ -335,6 +344,8 @@ class Store(Archive):
         localized_complete='patch' not in roles or s['fan'] or s['archive_only']
         return 2 if (not r['rom_required'] or s['playable']) and optional_complete and localized_complete else 1 if existing else 0
     def import_bundle(self,id,role,paths,region='',memo=''):
+        progress=getattr(self,'progress',None)
+        report_progress(progress,'파일 확인 중')
         row=self.get(id); code=row['platform']; pinfo=PLATFORMS.get(code,{}); plan,warnings=import_plan(paths)
         if code=='3DS' and role=='patch' and len(paths)==1:
             source=Path(paths[0])
@@ -346,7 +357,7 @@ class Store(Archive):
         if role in ('original','korean') and pinfo.get('ext') and not any(p.suffix.lower().lstrip('.') in pinfo['ext']+['zip','7z','rar'] for p in plan):raise ValueError('해당 기종의 알려진 게임 파일 형식이 아닙니다.')
         if role=='original' and region not in ('일본','북미','유럽','세계','한국'):raise ValueError('지역을 선택하세요.')
         rvz={k:rvz_header(src) for k,src in plan.items() if code=='WII' and role in ('original','korean') and src.suffix.lower()=='.rvz'}
-        hashes=sorted(digest(src) for src in plan.values())
+        hashes=sorted(digest(src,progress=progress,stage=f'원본 SHA-256 검사 ({i}/{len(plan)}) · {src.name}') for i,src in enumerate(plan.values(),1))
         for b in self.bundles(id,role):
             stored=self.db.execute('SELECT hashes FROM source_hashes WHERE bundle=?',(b['id'],)).fetchone()
             if self.status(b) == 2 and (hashes==sorted(json.loads(b['manifest']).values()) or (stored and hashes==json.loads(stored[0]))):raise ValueError('이미 등록된 동일 파일 묶음입니다.')
@@ -368,11 +379,13 @@ class Store(Archive):
             if rvz:
                 needed=sum(rvz[k][0] if k in rvz else p.stat().st_size for k,p in plan.items())
                 if shutil.disk_usage(root).free<needed:raise ValueError(f'ISO 변환에 필요한 저장 공간이 부족합니다. 필요: {needed/1024**3:.2f} GiB')
-            with (dolphin_tool(self.data) if rvz else no_dolphin()) as tool:
-                for k,src in plan.items():
+            with (dolphin_tool(self.data,progress) if rvz else no_dolphin()) as tool:
+                for i,(k,src) in enumerate(plan.items(),1):
                     dst=root/mapping[k];dst.parent.mkdir(parents=True,exist_ok=True)
-                    if k in rvz:rvz_to_iso(tool,src,dst,rvz[k])
-                    else:shutil.copy2(src,dst)
+                    if k in rvz:rvz_to_iso(tool,src,dst,rvz[k],progress,f'RVZ → ISO 변환 ({i}/{len(plan)}) · {src.name}')
+                    else:
+                        report_progress(progress,f'파일 복사 ({i}/{len(plan)}) · {src.name}')
+                        shutil.copy2(src,dst)
                     if k.suffix.lower() in ('.cue','.m3u','.m3u8') and any(x!=y for x,y in mapping.items()):
                         text=read_descriptor(src)
                         names={old.name.casefold():new.name for old,new in mapping.items() if old!=new}
@@ -388,11 +401,13 @@ class Store(Archive):
                 for ref in references(p):
                     q=relative_ref(p,ref,root)
                     if not q or not q.is_file():raise ValueError(f'{p.name}: 파일 참조를 보존하지 못했습니다.')
-            manifest={p.relative_to(root).as_posix():digest(p) for p in regular_files(root)}
+            output_files=regular_files(root)
+            manifest={p.relative_to(root).as_posix():digest(p,progress=progress,stage=f'결과 SHA-256 검사 ({i}/{len(output_files)}) · {p.name}') for i,p in enumerate(output_files,1)}
             if rvz:
                 for old in self.bundles(id,role):
                     if self.status(old)==2 and sorted(json.loads(old['manifest']).values())==sorted(manifest.values()):
                         raise ValueError('동일한 ISO 파일 묶음이 이미 등록되어 있습니다.')
+            report_progress(progress,'라이브러리 등록 중')
             with self.db:
                 self.db.execute('INSERT INTO bundles VALUES(?,?,?,?,?,?,0)',(bid,id,role,region,memo,json.dumps(manifest,ensure_ascii=False))); self.db.execute('INSERT INTO source_hashes VALUES(?,?)',(bid,json.dumps(hashes))); self.db.execute('INSERT OR IGNORE INTO tabs VALUES(?,?)',(id,role))
             return bid
@@ -876,32 +891,40 @@ def rvz_header(src):
 def no_dolphin():
     yield None
 
-def dolphin_archive(data):
+def dolphin_archive(data,progress=None):
     cache=Path(data)/'Tools'/'Dolphin-2512';cache.mkdir(parents=True,exist_ok=True)
     archive=cache/'dolphin-2512-x64.7z'
-    if archive.is_file() and digest(archive)==DOLPHIN_SHA256:return archive
+    if archive.is_file() and digest(archive,progress=progress,stage='DolphinTool 캐시 검증')==DOLPHIN_SHA256:return archive
     fd,name=tempfile.mkstemp(prefix='download-',suffix='.7z',dir=cache);os.close(fd);temp=Path(name)
     try:
         req=urllib.request.Request(DOLPHIN_URL,headers={'User-Agent':'GameArchive/0.6.1'})
-        total=0
+        total=0;last=0
+        report_progress(progress,'DolphinTool 다운로드 중')
         with urllib.request.urlopen(req,timeout=60) as response,temp.open('wb') as out:
+            try:expected_size=int(response.headers.get('Content-Length') or 0)
+            except ValueError:expected_size=0
             while True:
                 chunk=response.read(1024*1024)
                 if not chunk:break
                 total+=len(chunk)
                 if total>DOLPHIN_LIMIT:raise ValueError('Dolphin 다운로드 크기 제한 초과')
                 out.write(chunk)
-        if digest(temp)!=DOLPHIN_SHA256:raise ValueError('Dolphin 다운로드 SHA-256 불일치')
+                now=time.monotonic()
+                if now-last>=0.25:
+                    report_progress(progress,'DolphinTool 다운로드 중',total,expected_size);last=now
+            report_progress(progress,'DolphinTool 다운로드 중',total,expected_size)
+        if digest(temp,progress=progress,stage='DolphinTool 다운로드 검증')!=DOLPHIN_SHA256:raise ValueError('Dolphin 다운로드 SHA-256 불일치')
         os.replace(temp,archive);return archive
     finally:temp.unlink(missing_ok=True)
 
 @contextmanager
-def dolphin_tool(data):
+def dolphin_tool(data,progress=None):
     if os.name!='nt':raise ValueError('자동 RVZ 변환은 Windows x64에서 지원합니다.')
     # Windows built-in bsdtar supports 7z. No separate package installer or system changes.
     tar=Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'tar.exe'
     if not tar.is_file():raise ValueError('Windows 기본 tar.exe가 필요합니다.')
-    archive=dolphin_archive(data)
+    archive=dolphin_archive(data,progress)
+    report_progress(progress,'DolphinTool 압축 해제 중')
     with tempfile.TemporaryDirectory(prefix='GameArchiveDolphin-') as tmp:
         folder=Path(tmp)
         p=subprocess.run([str(tar),'-xf',str(archive),'-C',str(folder)],capture_output=True,timeout=300,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
@@ -910,15 +933,33 @@ def dolphin_tool(data):
         if len(tools)!=1 or not inside(tools[0],folder):raise ValueError('DolphinTool을 찾을 수 없습니다.')
         yield tools[0]
 
-def rvz_to_iso(tool,source,dest,info=None):
+def rvz_to_iso(tool,source,dest,info=None,progress=None,stage='RVZ → ISO 변환'):
     source,dest=Path(source).resolve(),Path(dest).resolve()
     if dest.exists() or dest==source:raise FileExistsError(str(dest))
     size,header=info or rvz_header(source)
     try:
         with tempfile.TemporaryDirectory(prefix='GameArchiveDolphinUser-') as user:
-            p=subprocess.run([str(tool),'convert','-i',str(source),'-o',str(dest),'-f','iso','-u',user],cwd=str(Path(tool).parent),capture_output=True,timeout=7200,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-        if p.returncode or not dest.is_file():raise ValueError('RVZ → ISO 변환 실패: '+(p.stdout+p.stderr).decode(errors='replace')[-800:])
+            # DolphinTool writes the ISO sequentially. Observe bytes on disk, not an invented timer.
+            # A temp log avoids blocking on a full stdout/stderr pipe.
+            report_progress(progress,stage,0,size)
+            with tempfile.TemporaryFile() as log:
+                with subprocess.Popen([str(tool),'convert','-i',str(source),'-o',str(dest),'-f','iso','-u',user],cwd=str(Path(tool).parent),stdout=log,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as p:
+                    started=time.monotonic()
+                    try:
+                        while p.poll() is None:
+                            if time.monotonic()-started>7200:raise TimeoutError('RVZ 변환 제한 시간 초과')
+                            try:written=dest.stat().st_size
+                            except FileNotFoundError:written=0
+                            # Reserve completion until process exit and validation.
+                            report_progress(progress,stage,min(written,max(0,size-1)),size)
+                            time.sleep(0.25)
+                    except BaseException:
+                        p.kill();p.wait();raise
+                    if p.returncode or not dest.is_file():
+                        log.seek(max(0,log.seek(0,os.SEEK_END)-4096))
+                        raise ValueError('RVZ → ISO 변환 실패: '+log.read().decode(errors='replace')[-800:])
         with dest.open('rb') as f:actual=f.read(0x80)
         if dest.stat().st_size!=size or actual!=header:raise ValueError('변환된 ISO의 크기 또는 디스크 헤더가 원본 RVZ와 다릅니다.')
+        report_progress(progress,stage,size,size)
     except Exception:
         dest.unlink(missing_ok=True);raise
