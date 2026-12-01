@@ -757,8 +757,13 @@ def ctr_rebuild(source,patches,patch_root,out,expected='',output_kind=None):
             # CIA packages include main, manual and Download Play; card update partitions are not installable game content.
             chosen=[i for i in sorted(parts) if fmt=='.cia' or i in (0,1,2)]
             if any(i>2 for i in chosen):raise ValueError('특수 다중 콘텐츠 CIA는 지원하지 않습니다.')
-            for i in chosen:ctr_ncch_header(parts[i],plaintext=True)
-            args2=['-f','cia','-o',result.name,'-major',str(version>>10),'-minor',str((version>>4)&63),'-micro',str(version&15)]
+            for i in chosen:
+                _,actual_size=ctr_ncch_header(parts[i],plaintext=True)
+                if parts[i].stat().st_size!=actual_size:
+                    with parts[i].open('r+b') as f:f.truncate(actual_size)
+            # Rebuilt local NCCH does not have its original valid publisher signature.
+            # Explicitly use the upstream homebrew/test container option; no user key material.
+            args2=['-f','cia','-target','t','-ignoresign','-o',result.name,'-major',str(version>>10),'-minor',str((version>>4)&63),'-micro',str(version&15)]
             for i in chosen:args2+=['-content',f'{parts[i].name}:{i}:0x{ids.get(i,i):08x}']
             ctr_run(engines['makerom'],args2,w,[result])
             actual,_=ctr_cia_parts(result)

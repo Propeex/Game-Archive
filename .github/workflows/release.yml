@@ -29,7 +29,7 @@ jobs:
         run: |
           python tools/embed_xdelta.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Embed 3DS reconstruction tools
+      - name: Embed pinned 3DS reconstruction tools
         shell: pwsh
         run: |
           python tools/embed_3ds.py
