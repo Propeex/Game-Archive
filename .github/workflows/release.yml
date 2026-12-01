@@ -2,7 +2,7 @@ name: Windows release
 on:
   push:
     branches: [main]
-    paths: [version.txt, .github/workflows/release.yml, tools/embed_xdelta.py]
+    paths: [version.txt, .github/workflows/release.yml, tools/embed_xdelta.py, tools/embed_3ds.py]
   workflow_dispatch:
 permissions:
   contents: write
@@ -28,6 +28,11 @@ jobs:
         shell: pwsh
         run: |
           python tools/embed_xdelta.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Embed 3DS reconstruction tools
+        shell: pwsh
+        run: |
+          python tools/embed_3ds.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test
         shell: pwsh

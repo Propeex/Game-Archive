@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 — 개발 및 배포 검증 진행 중
+- 복호화된 .3ds/.cci/.cxi/.cia 본편의 내부 파일 교체 방식 추가.
+- 한글패치 탭에 ZIP 또는 폴더를 드래그하고 한글판 생성 버튼에서 선택. RomFS/ExtractedRomFS, ExeFS/ExtractedExeFS, code.bin 및 DecryptedExHeader.bin 패치 지원.
+- Luma 형식의 Title ID가 있는 경로는 원본 ID와 비교. 여러 패치 버전/중복 경로/위험한 ZIP 경로 차단. RAR/7z는 직접 풀어서 등록.
+- 3DS/CCI는 3DS 또는 CIA, CXI/CIA는 CXI 또는 CIA 출력. 재구성 후 내부 패치 파일 및 콘텐츠 검증, 선택적 MD5/CRC32/SHA-256 검증, 한글판 탭 자동 등록.
+- 3dstool v1.2.6 및 makerom v0.19.0 내장. 기존 전체 ROM IPS/Xdelta 기능 보존.
+- 암호화된 원본, DLC/업데이트 CIA, 내부 code.ips/BPS, 전체 RomFS 이미지, 특수 다중 콘텐츠 CIA는 미지원. 재구성 파일은 정식 Nintendo 서명 파일이 아니며 실제 게임 및 기기에서의 구동은 별도 확인 필요.
+- ROM, BIOS, 암호 키 및 실제 한글패치 파일은 포함하지 않음. 테스트에는 합성 데이터만 사용.
+
 ## 0.5.0 — 2026-12-02 (GitHub 배포 완료)
 - Windows CI: 자동 테스트 33개 모두 통과(실제 내장 Xdelta 라운드트립 및 Qt offscreen UI 포함). 초기 UI 테스트에서 발견된 화면 잔류 위젯 수정 후 재검증.
 - [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.5.0) / [성공한 빌드](https://github.com/Propeex/Game-Archive/actions/runs/46685638134). ZIP 및 SHA-256 자산 업로드 확인.

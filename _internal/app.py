@@ -364,7 +364,55 @@ class Main(QMainWindow):
             memo,ok=QInputDialog.getText(self,'파일 메모','구동 관련 파일 메모 (선택)')
             if not ok:return
         self.tab=role;self.run(lambda s:s.import_bundle(id,role,paths,region,memo))
+    def patch_3ds(self,id):
+        sources=[p for b in self.store.bundles(id,'original') if self.store.status(b)==2 and len(json.loads(b['manifest']))==1 for p in self.store.bundle_files(b) if p.suffix.lower() in CTR_SOURCE_SUFFIXES]
+        bundles=[b for b in self.store.bundles(id,'patch') if self.store.status(b)==2 and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in self.store.bundle_files(b))]
+        if not sources or not bundles:return self.error('복호화된 3DS/CCI/CXI/CIA 원본과 RomFS/ExeFS 패치 ZIP 또는 폴더가 필요합니다.')
+        d,f=form_dialog(self,'3DS 한글판 생성');d.resize(700,480);a=QComboBox();b=QComboBox();fmt=QComboBox()
+        for p in sources:a.addItem(p.name,str(p))
+        for bundle in bundles:
+            paths=self.store.bundle_files(bundle);b.addItem(paths[0].name if len(paths)==1 else f'{len(paths)}개 파일 · {paths[0].name}',bundle['id'])
+        f.addRow('원본 (복호화)',a);f.addRow('패치 묶음',b);f.addRow('결과 형식',fmt)
+        note=QLabel('RomFS/ExeFS 파일을 병합해 재구성합니다. 원본은 유지됩니다. 수정된 CIA는 정식 서명된 설치 파일이 아니며 실기 호환성은 보장하지 않습니다.');note.setWordWrap(True);f.addRow(note)
+        source_fields={};result_fields={}
+        for key in HASH_LENGTHS:
+            field=QLineEdit();field.setReadOnly(True);source_fields[key]=field;f.addRow('원본 '+key.upper(),field)
+        def refresh():
+            p=Path(a.currentData());fmt.clear()
+            if p.suffix.lower() in ('.3ds','.cci'):fmt.addItems(['3ds','cia'])
+            elif p.suffix.lower()=='.cia':fmt.addItems(['cia','cxi'])
+            else:fmt.addItems(['cxi','cia'])
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                hashes=file_hashes(p)
+                for key,field in source_fields.items():field.setText(hashes[key])
+            except Exception as e:self.error(e)
+            finally:QApplication.restoreOverrideCursor()
+        a.currentIndexChanged.connect(refresh);refresh()
+        for key,length in HASH_LENGTHS.items():
+            field=QLineEdit();field.setPlaceholderText(f'선택 · {length}자리 16진수');result_fields[key]=field;f.addRow('결과 '+key.upper(),field)
+        if d.exec()!=QDialog.DialogCode.Accepted:return
+        src=Path(a.currentData());bid=b.currentData();kind=fmt.currentText()
+        try:expected=expected_hashes({key:field.text() for key,field in result_fields.items()})
+        except ValueError as e:return self.error(e)
+        def task(s):
+            bundle=next((x for x in s.bundles(id,'patch') if x['id']==bid),None)
+            if bundle is None or s.status(bundle)!=2:raise ValueError('패치 묶음이 변경되었거나 누락되었습니다.')
+            with tempfile.TemporaryDirectory(prefix='GameArchiveOutput-') as t:
+                out=Path(t)/('output.'+kind)
+                ctr_rebuild(src,s.bundle_files(bundle),s.bundle_root(bundle),out,expected,kind)
+                s.import_bundle(id,'korean',[out])
+        self.tab='korean';self.run(task)
     def patch(self,id):
+        if self.store.get(id)['platform']=='3DS':
+            files=[p for bundle in self.store.bundles(id,'patch') for p in self.store.bundle_files(bundle)]
+            binary=any(p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in files)
+            overlay=any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in files)
+            if overlay and binary:
+                mode=pick(self,'3DS 패치 방식','패치 방식 선택',['내부 파일 교체 (RomFS/ExeFS)','IPS/Xdelta (전체 ROM)'])
+                if not mode:return
+                if mode.startswith('내부'):return self.patch_3ds(id)
+            elif overlay:return self.patch_3ds(id)
         sources=[p for b in self.store.bundles(id,'original') if len(json.loads(b['manifest']))==1 for p in self.store.bundle_files(b) if p.suffix.lower() not in ('.cue','.m3u','.m3u8','.gdi','.ccd','.sub','.zip','.7z','.rar')];patches=[p for b in self.store.bundles(id,'patch') for p in self.store.bundle_files(b) if p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff')]
         if not sources or not patches:return self.error('단일 파일 원본 및 IPS/Xdelta 패치가 필요합니다. 다중 파일 게임 패치는 지원하지 않습니다.')
         d,f=form_dialog(self,'한글판 생성');a=QComboBox();b=QComboBox()

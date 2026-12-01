@@ -185,6 +185,7 @@ class Store(Archive):
             for b in self.bundles(id):
                 self.rename_bundle(b,old['name'],row['name'])
     def rename_bundle(self,b,old,new):
+        if self.get(b['node'])['platform']=='3DS' and b['role']=='patch' and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.rar','.7z') for p in self.bundle_files(b)):return
         root=self.bundle_root(b); files=self.bundle_files(b); manifest=json.loads(b['manifest'])
         if len(regular_files(root))!=len(files) or not files or b['role']=='aux' or any(p.parent!=root for p in files) or self.status(b)!=2:return
         if PLATFORMS.get(self.get(b['node'])['platform'],{}).get('keep') or any(p.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi','.zip','.7z','.rar') for p in files):return
@@ -290,6 +291,10 @@ class Store(Archive):
         return 2 if (not r['rom_required'] or s['playable']) and optional_complete and localized_complete else 1 if existing else 0
     def import_bundle(self,id,role,paths,region='',memo=''):
         row=self.get(id); code=row['platform']; pinfo=PLATFORMS.get(code,{}); plan,warnings=import_plan(paths)
+        if code=='3DS' and role=='patch' and len(paths)==1:
+            source=Path(paths[0])
+            if source.is_dir() and source.name.casefold() in ('romfs','extractedromfs','exefs','extractedexefs'):
+                plan={Path(source.name)/k:v for k,v in plan.items()}
         if code=='PC':raise ValueError('PC는 정보만 등록합니다.')
         # Incomplete descriptor sets are not silently treated as complete.
         if warnings: raise ValueError('연결 파일 누락: '+'; '.join(warnings[:5]))
@@ -302,7 +307,7 @@ class Store(Archive):
         bid=uuid.uuid4().hex; root=self.role_path(id,role)/bid; root.mkdir(parents=True,exist_ok=False)
         base=canonical_name(row['name'],role)
         # Single files rename except fixed-name systems. Complex sets preserve exact names/paths to avoid broken references.
-        mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and (role=='patch' or not pinfo.get('keep')) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
+        mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and not (code=='3DS' and role=='patch' and src.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.7z','.rar')) and (role=='patch' or not pinfo.get('keep')) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
         # Flat CUE/M3U/CCD groups can be renamed safely when all internal references are rewritten.
         simple=not pinfo.get('keep') and role in ('original','korean') and len(plan)>1 and all(len(k.parts)==1 for k in plan) and not any(k.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi','.zip','.7z','.rar') for k in plan)
         if simple:
@@ -480,3 +485,299 @@ def patch_file(source,patch,out,expected=''):
         check_hashes(actual,expected)
         return actual['md5']
     except Exception:out.unlink(missing_ok=True);raise
+
+# 3DS file-overlay patch support. Only plaintext user-supplied NCCH is accepted.
+# Build-time payloads are kept in core.py for compatibility with existing update allowlists.
+CTR_TOOL_PAYLOADS={}
+CTR_TOOL_HASHES={}
+CTR_SOURCE_SUFFIXES={'.3ds','.cci','.cia','.cxi'}
+CTR_PATCH_ROOTS={'romfs':'romfs','extractedromfs':'romfs','exefs':'exefs','extractedexefs':'exefs'}
+CTR_PATCH_LIMIT=8*1024**3
+CTR_PATCH_COUNT=100000
+
+def ctr_u(data,offset,length=4,order='little'):
+    return int.from_bytes(data[offset:offset+length],order)
+
+def ctr_align(n,unit=64):
+    return (n+unit-1)//unit*unit
+
+def ctr_read(path,offset,length):
+    with Path(path).open('rb') as f:
+        f.seek(offset); data=f.read(length)
+    if len(data)!=length:raise ValueError('3DS 컨테이너 데이터가 잘렸습니다.')
+    return data
+
+def ctr_copy_range(src,dst,offset,length):
+    if offset<0 or length<=0 or offset+length>Path(src).stat().st_size:raise ValueError('3DS 파티션 범위 오류')
+    with Path(src).open('rb') as f,Path(dst).open('xb') as out:
+        f.seek(offset);remaining=length
+        while remaining:
+            b=f.read(min(remaining,4*1024*1024))
+            if not b:raise ValueError('3DS 파티션 누락')
+            out.write(b);remaining-=len(b)
+
+def ctr_ncch_header(path,offset=0,limit=None,plaintext=True):
+    h=ctr_read(path,offset,0x200)
+    if h[0x100:0x104]!=b'NCCH' or h[0x18e]>4:raise ValueError('지원하지 않는 NCCH 형식입니다.')
+    unit=512<<h[0x18e];length=ctr_u(h,0x104)*unit
+    if length<0x200 or length>(limit if limit is not None else Path(path).stat().st_size-offset):raise ValueError('잘못된 NCCH 크기')
+    if plaintext and not h[0x18f]&4:raise ValueError('복호화된 3DS/CIA/CXI 원본만 지원합니다. 암호화된 NCCH입니다.')
+    # Check section ranges before passing the file to a native utility.
+    for pos in (0x190,0x198,0x1a0,0x1b0):
+        start=ctr_u(h,pos)*unit;size=ctr_u(h,pos+4)*unit
+        if size and (start<0x200 or start+size>length):raise ValueError('잘못된 NCCH 내부 영역')
+    if ctr_u(h,0x180) not in (0,0x400) or ctr_u(h,0x180) and length<0xa00:raise ValueError('지원하지 않는 ExHeader 크기')
+    return h,length
+
+def ctr_ncsd_parts(path):
+    h=ctr_read(path,0,0x200)
+    if h[0x100:0x104]!=b'NCSD' or h[0x18e]>4:raise ValueError('잘못된 3DS 카드 이미지')
+    unit=512<<h[0x18e];parts={};spans=[];total=Path(path).stat().st_size
+    for i in range(8):
+        offset=ctr_u(h,0x120+8*i)*unit;length=ctr_u(h,0x124+8*i)*unit
+        if not length:continue
+        if offset<0x4000 or offset+length>total or any(offset<e and offset+length>s for s,e in spans):raise ValueError('잘못된 NCSD 파티션 범위')
+        spans.append((offset,offset+length))
+        # Only the game partition is modified; other partitions are preserved byte-for-byte.
+        ctr_ncch_header(path,offset,length,plaintext=(i==0));parts[i]=(offset,length)
+    if 0 not in parts:raise ValueError('본편 파티션이 없습니다.')
+    return parts
+
+def ctr_cia_parts(path):
+    h=ctr_read(path,0,0x2020)
+    if ctr_u(h,0)!=0x2020:raise ValueError('지원하지 않는 CIA 헤더')
+    cert,ticket,tmd_size=(ctr_u(h,p) for p in (8,12,16))
+    tmd_offset=ctr_align(ctr_align(ctr_align(0x2020)+cert)+ticket)
+    if not 0x140<=tmd_size<=16*1024*1024:raise ValueError('잘못된 CIA TMD 크기')
+    tmd=ctr_read(path,tmd_offset,tmd_size)
+    sig=ctr_u(tmd,0,4,'big');body={0x10000:0x240,0x10001:0x140,0x10002:0x80,0x10003:0x240,0x10004:0x140,0x10005:0x80}.get(sig)
+    if body is None or body+0x9c4>len(tmd):raise ValueError('지원하지 않는 CIA TMD')
+    count=ctr_u(tmd,body+0x9e,2,'big')
+    if not 1<=count<=64 or body+0x9c4+count*0x30>len(tmd):raise ValueError('지원하지 않는 CIA 콘텐츠 수')
+    offset=ctr_align(tmd_offset+tmd_size);start=offset;end=Path(path).stat().st_size;parts={}
+    title=ctr_u(tmd,body+0x4c,8,'big')
+    if title>>32!=0x00040000:raise ValueError('본편 게임 CIA만 지원합니다. 업데이트/DLC/시스템 CIA는 제외됩니다.')
+    for i in range(count):
+        r=body+0x9c4+i*0x30
+        cid=ctr_u(tmd,r,4,'big');idx=ctr_u(tmd,r+4,2,'big');flags=ctr_u(tmd,r+6,2,'big');size=ctr_u(tmd,r+8,8,'big')
+        if not h[0x20+idx//8]&(0x80>>(idx%8)):raise ValueError('일부 콘텐츠가 빠진 CIA는 지원하지 않습니다.')
+        if flags&1:raise ValueError('복호화된 CIA만 지원합니다. 암호화된 콘텐츠입니다.')
+        if idx in parts or size<=0 or offset+size>end:raise ValueError('잘못된 CIA 콘텐츠 범위')
+        ctr_ncch_header(path,offset,size,plaintext=True);parts[idx]=(offset,size,cid);offset=ctr_align(offset+size)
+    if 0 not in parts:raise ValueError('CIA 본편 콘텐츠가 없습니다.')
+    main=ctr_read(path,parts[0][0],0x200)
+    if ctr_u(main,0x118,8)!=title:raise ValueError('CIA와 본편의 Title ID 불일치')
+    return parts,ctr_u(tmd,body+0x9c,2,'big')
+
+def ctr_patch_path(name):
+    # Windows-safe relative names; reject links, streams, traversal and ambiguous names.
+    name=name.replace('\\','/')
+    if name.startswith('/') or re.match(r'^[A-Za-z]:',name):raise ValueError('패치에 절대 경로가 있습니다.')
+    p=PurePosixPath(name)
+    if not p.parts or any(x in ('.','..') or x.endswith((' ','.')) or re.search(r'[<>:"|?*\x00-\x1f]',x) or re.fullmatch(r'(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?',x,re.I) for x in p.parts):raise ValueError('패치에 안전하지 않은 파일 경로가 있습니다.')
+    return p
+
+def ctr_unpack_patch(paths,root,workspace):
+    root=Path(root).resolve();workspace=Path(workspace);workspace.mkdir()
+    files=[];size=0
+    for p in paths:
+        p=Path(p)
+        if not inside(p,root) or p.is_symlink() or not p.is_file():raise ValueError('잘못된 패치 파일')
+        if p.suffix.lower() in ('.rar','.7z'):raise ValueError('RAR/7z 패치는 먼저 압축을 풀어 폴더로 등록하세요.')
+        if p.suffix.lower()=='.zip':
+            with zipfile.ZipFile(p) as z:
+                seen=set()
+                for info in z.infolist():
+                    if info.is_dir():continue
+                    rel=ctr_patch_path(info.filename);key=str(rel).casefold()
+                    if key in seen or (info.external_attr>>16)&0o170000==0o120000 or info.flag_bits&1:raise ValueError('중복 경로, 링크 또는 암호화된 ZIP 파일')
+                    seen.add(key);size+=info.file_size
+                    if size>CTR_PATCH_LIMIT or len(files)>=CTR_PATCH_COUNT:raise ValueError('패치 압축 해제 한도 초과')
+                    dest=workspace/str(len(files))/Path(*rel.parts).name;dest.parent.mkdir()
+                    with z.open(info) as src,dest.open('xb') as out:shutil.copyfileobj(src,out,1024*1024)
+                    files.append((rel,dest))
+        else:
+            size+=p.stat().st_size
+            if size>CTR_PATCH_LIMIT or len(files)>=CTR_PATCH_COUNT:raise ValueError('패치 파일 한도 초과')
+            files.append((ctr_patch_path(p.relative_to(root).as_posix()),p))
+    return files
+
+def ctr_overlay_plan(entries,title_id):
+    plan={};roots={};seen=set();expected=f'{title_id:016x}'
+    for rel,p in entries:
+        parts=rel.parts;lower=[x.casefold() for x in parts];matches=[i for i,x in enumerate(lower[:-1]) if x in CTR_PATCH_ROOTS]
+        if matches:
+            i=matches[0];role=CTR_PATCH_ROOTS[lower[i]];prefix=tuple(lower[:i]);tail=parts[i+1:]
+            ids=[x for x in prefix if re.fullmatch('[0-9a-f]{16}',x)]
+            if ids and any(x!=expected for x in ids):raise ValueError('패치 Title ID가 원본과 다릅니다.')
+            roots.setdefault(role,set()).add(prefix)
+            if role=='exefs' and len(tail)!=1:raise ValueError('ExeFS는 단일 파일 계층만 지원합니다.')
+            name=tail[0] if role=='exefs' else None
+            if role=='exefs' and name.casefold() in ('.code','code.bin'):tail=('code.bin',)
+            key=(role,tuple(tail))
+        elif lower[-1] in ('decryptedexheader.bin','exheader.bin','exh.bin','code.bin'):
+            ids=[x for x in lower[:-1] if re.fullmatch('[0-9a-f]{16}',x)]
+            if ids and any(x!=expected for x in ids):raise ValueError('패치 Title ID가 원본과 다릅니다.')
+            key=('exefs',('code.bin',)) if lower[-1]=='code.bin' else ('exheader',('exheader.bin',))
+        elif lower[-1] in ('code.ips','code.bps','romfs.bin','exefs.bin'):
+            raise ValueError('내부 코드 IPS/BPS 또는 전체 RomFS/ExeFS 이미지는 이 방식에서 지원하지 않습니다.')
+        else:continue
+        folded=(key[0],tuple(x.casefold() for x in key[1]))
+        if folded in seen:raise ValueError('패치 내부 대상 경로 중복')
+        seen.add(folded);plan[key]=p
+    if any(len(x)>1 for x in roots.values()):raise ValueError('여러 패치 버전이 섞여 있습니다. 하나의 버전만 등록하세요.')
+    if not plan:raise ValueError('romfs/ExtractedRomFS, exefs/ExtractedExeFS 또는 code.bin 패치 파일을 찾지 못했습니다.')
+    return plan
+
+@contextmanager
+def ctr_tools():
+    if not CTR_TOOL_PAYLOADS:raise ValueError('개발용 소스에는 3DS 엔진이 없습니다. 공식 릴리스를 사용하세요.')
+    with tempfile.TemporaryDirectory(prefix='GameArchiveCTR-') as t:
+        result={}
+        for name in ('3dstool','makerom'):
+            data=base64.b64decode(CTR_TOOL_PAYLOADS[name],validate=True)
+            if hashlib.sha256(data).hexdigest()!=CTR_TOOL_HASHES[name]:raise ValueError('내장 3DS 엔진 무결성 오류')
+            folder=Path(t)/name;folder.mkdir()
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                candidates=[x for x in z.infolist() if not x.is_dir() and PurePosixPath(x.filename.replace('\\','/')).name.lower()==name+'.exe']
+                if len(candidates)!=1:raise ValueError('내장 3DS 도구 실행 파일 오류')
+                exe=folder/(name+'.exe');exe.write_bytes(z.read(candidates[0]))
+                # Only companion DLLs next to the selected executable.
+                base=PurePosixPath(candidates[0].filename.replace('\\','/')).parent
+                for info in z.infolist():
+                    p=PurePosixPath(info.filename.replace('\\','/'))
+                    if p.parent==base and p.suffix.lower()=='.dll' and not info.is_dir():
+                        dest=folder/p.name
+                        if dest.exists():raise ValueError('중복 DLL')
+                        dest.write_bytes(z.read(info))
+            result[name]=str(exe)
+        yield result
+
+def ctr_run(exe,args,work,outputs=()):
+    p=subprocess.run([str(exe),*map(str,args)],cwd=str(work),capture_output=True,timeout=3600,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    log=(p.stdout+p.stderr).decode(errors='replace')
+    if p.returncode or re.search(r'(^|\n)\s*ERROR:',log,re.I) or any(not Path(f).exists() or (Path(f).is_file() and not Path(f).stat().st_size) for f in outputs):
+        raise ValueError('3DS 처리 실패: '+log[-1300:])
+
+def ctr_rebuild(source,patches,patch_root,out,expected='',output_kind=None):
+    source,out=Path(source).resolve(),Path(out).resolve()
+    expected=expected_hashes(expected)
+    if out.exists():raise FileExistsError(str(out))
+    if source.suffix.lower() not in CTR_SOURCE_SUFFIXES:raise ValueError('3DS/CIA/CXI 원본을 선택하세요.')
+    # Only full local plaintext game backups; no key search or decryption.
+    fmt=source.suffix.lower();kind=output_kind or ('cia' if fmt=='.cia' else '3ds' if fmt in ('.3ds','.cci') else 'cxi')
+    if kind not in ('3ds','cia','cxi') or kind=='3ds' and fmt not in ('.3ds','.cci') or out.suffix.lower()!=('.'+kind):raise ValueError('지원하지 않는 출력 형식')
+    with tempfile.TemporaryDirectory(prefix='GameArchive3DSPatch-') as tmp, ctr_tools() as engines:
+        w=Path(tmp);tool=engines['3dstool'];parts={};ids={};version=0
+        if fmt in ('.3ds','.cci'):
+            specs=ctr_ncsd_parts(source)
+            for i,(off,n) in specs.items():
+                parts[i]=w/f'part{i}.bin';ctr_copy_range(source,parts[i],off,n)
+            header=w/'ncsd.bin';ctr_copy_range(source,header,0,0x4000)
+        elif fmt=='.cia':
+            specs,version=ctr_cia_parts(source)
+            for i,(off,n,cid) in specs.items():
+                parts[i]=w/f'part{i}.bin';ids[i]=cid;ctr_copy_range(source,parts[i],off,n)
+        else:
+            parts[0]=w/'part0.bin';shutil.copy2(source,parts[0])
+        orig=parts[0];ncch,_=ctr_ncch_header(orig);title=ctr_u(ncch,0x118,8)
+        if title>>32!=0x00040000:raise ValueError('본편 게임 NCCH만 지원합니다. 업데이트/DLC/시스템 파일은 제외됩니다.')
+        entries=ctr_unpack_patch(patches,patch_root,w/'patch');plan=ctr_overlay_plan(entries,title)
+        # Validate executable filesystem entry names before native extraction.
+        unit=512<<ncch[0x18e]
+        if ctr_u(ncch,0x1a4):
+            eh=ctr_read(orig,ctr_u(ncch,0x1a0)*unit,0x200)
+            for i in range(8):
+                name=eh[16*i:16*i+8].split(b'\0',1)[0]
+                if name and not re.fullmatch(rb'[A-Za-z0-9_.-]{1,8}',name):raise ValueError('지원하지 않는 ExeFS 항목 이름')
+        ch=w/'ncch.bin';sections={'--header':ch}
+        for flag,name,field in [('--exh','exh.bin',0x180),('--logo','logo.bin',0x19c),('--plain','plain.bin',0x194),('--exefs','exefs.bin',0x1a4),('--romfs','romfs.bin',0x1b4)]:
+            if ctr_u(ncch,field):sections[flag]=w/name
+        if '--exh' not in sections or '--exefs' not in sections:raise ValueError('본편 실행 영역이 없는 NCCH')
+        args=[a for kv in sections.items() for a in (kv[0],kv[1].name)]
+        ctr_run(tool,['-xvtf','cxi',orig.name,*args],w,sections.values())
+        romdir=w/'romfs';exedir=w/'exefs';exeh=w/'exefsheader.bin'
+        has_rom=any(k[0]=='romfs' for k in plan);has_exe=any(k[0]=='exefs' for k in plan);code_patch=('exefs',('code.bin',)) in plan
+        if has_rom:
+            if '--romfs' not in sections:raise ValueError('원본에 RomFS가 없습니다.')
+            romdir.mkdir();ctr_run(tool,['-xvtf','romfs','romfs.bin','--romfs-dir',romdir.name],w,[romdir])
+        if has_exe:
+            exedir.mkdir();ctr_run(tool,['-xvtf','exefs','exefs.bin','--header',exeh.name,'--exefs-dir',exedir.name],w,[exedir,exeh])
+        old_exh=(w/'exh.bin').read_bytes();new_exh=bytearray(old_exh)
+        if len(old_exh)!=0x800:raise ValueError('지원하지 않는 원본 ExHeader')
+        for (role,tail),p in plan.items():
+            if role=='exheader':
+                new_exh=bytearray(p.read_bytes())
+                if len(new_exh)!=0x800 or new_exh[0x200:0x208]!=old_exh[0x200:0x208]:raise ValueError('ExHeader 크기 또는 프로그램 ID 불일치')
+                continue
+            base=romdir if role=='romfs' else exedir;dst=base.joinpath(*tail)
+            if not inside(dst,base) or dst.is_symlink():raise ValueError('잘못된 패치 대상')
+            if role=='exefs' and not dst.is_file():raise ValueError('원본에 없는 ExeFS 항목: '+dst.name)
+            dst.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(p,dst)
+        if code_patch:
+            # Conventional extracted/Luma code.bin replacements contain uncompressed code.
+            new_exh[0xd]&=0xfe
+        elif (new_exh[0xd]^old_exh[0xd])&1:raise ValueError('코드 없이 ExHeader 압축 설정을 바꿀 수 없습니다.')
+        (w/'exh.bin').write_bytes(new_exh)
+        if has_rom:
+            (w/'romfs.bin').unlink();ctr_run(tool,['-cvtf','romfs','romfs.bin','--romfs-dir',romdir.name],w,[w/'romfs.bin'])
+        if has_exe:
+            (w/'exefs.bin').unlink();ctr_run(tool,['-cvtf','exefs','exefs.bin','--header',exeh.name,'--exefs-dir',exedir.name],w,[w/'exefs.bin'])
+        rebuilt=w/'rebuilt.cxi';ctr_run(tool,['-cvtf','cxi',rebuilt.name,*args,'--not-encrypt'],w,[rebuilt])
+        rebuilt_h,_=ctr_ncch_header(rebuilt)
+        if ctr_u(rebuilt_h,0x118,8)!=title:raise ValueError('재구성 Title ID 불일치')
+        # Re-extract changed sections and compare actual overlay bytes; a tool exit code alone is insufficient.
+        checked=w/'check';checked.mkdir()
+        if has_rom:
+            ctr_run(tool,['-xvtf','cxi',rebuilt.name,'--romfs','verify_romfs.bin'],w,[w/'verify_romfs.bin'])
+            (checked/'romfs').mkdir();ctr_run(tool,['-xvtf','romfs','verify_romfs.bin','--romfs-dir',str(checked/'romfs')],w,[checked/'romfs'])
+        if has_exe:
+            ctr_run(tool,['-xvtf','cxi',rebuilt.name,'--exefs','verify_exefs.bin'],w,[w/'verify_exefs.bin'])
+            (checked/'exefs').mkdir();ctr_run(tool,['-xvtf','exefs','verify_exefs.bin','--exefs-dir',str(checked/'exefs')],w,[checked/'exefs'])
+        for (role,tail),p in plan.items():
+            if role=='exheader':continue
+            target=(checked/role).joinpath(*tail)
+            if not target.is_file() or digest(target)!=digest(p):raise ValueError('재구성 파일 내용 검증 실패: '+str(target.name))
+        parts[0]=rebuilt
+        result=w/('result.'+kind)
+        if kind=='cxi':shutil.copy2(rebuilt,result)
+        elif kind=='3ds':
+            indexes=[i for i in sorted(parts)]
+            # 3dstool rebuilds the NCSD table and retains each untouched partition.
+            ctr_run(tool,['-cvt'+''.join(str(i) for i in indexes)+'f','cci',*[parts[i].name for i in indexes],result.name,'--header',header.name,'--not-pad'],w,[result])
+            actual=ctr_ncsd_parts(result)
+            if set(actual)!=set(parts):raise ValueError('재구성 파티션 누락')
+            for i,(off,n) in actual.items():
+                # Compare the real NCCH bytes (container padding may differ).
+                _,size=ctr_ncch_header(parts[i],plaintext=(i==0))
+                verify=w/f'verify_part{i}.bin';ctr_copy_range(result,verify,off,size)
+                if digest(verify)!=digest_prefix(parts[i],size):raise ValueError('파티션 검증 실패')
+        else:
+            # CIA packages include main, manual and Download Play; card update partitions are not installable game content.
+            chosen=[i for i in sorted(parts) if fmt=='.cia' or i in (0,1,2)]
+            if any(i>2 for i in chosen):raise ValueError('특수 다중 콘텐츠 CIA는 지원하지 않습니다.')
+            for i in chosen:ctr_ncch_header(parts[i],plaintext=True)
+            args2=['-f','cia','-o',result.name,'-major',str(version>>10),'-minor',str((version>>4)&63),'-micro',str(version&15)]
+            for i in chosen:args2+=['-content',f'{parts[i].name}:{i}:0x{ids.get(i,i):08x}']
+            ctr_run(engines['makerom'],args2,w,[result])
+            actual,_=ctr_cia_parts(result)
+            if set(actual)!=set(chosen):raise ValueError('CIA 콘텐츠 누락')
+            for i,(off,n,cid) in actual.items():
+                verify=w/f'verify_cia{i}.bin';ctr_copy_range(result,verify,off,n)
+                if digest(verify)!=digest(parts[i]):raise ValueError('CIA 콘텐츠 검증 실패')
+        hashes=file_hashes(result);check_hashes(hashes,expected)
+        # Only publish a fully validated result; caller imports it into the archive.
+        try:
+            with result.open('rb') as src,out.open('xb') as dst:shutil.copyfileobj(src,dst,4*1024*1024)
+        except Exception:
+            out.unlink(missing_ok=True);raise
+        return hashes
+
+def digest_prefix(path,length):
+    h=hashlib.sha256()
+    with Path(path).open('rb') as f:
+        while length:
+            b=f.read(min(length,4*1024*1024))
+            if not b:raise ValueError('파티션이 잘렸습니다.')
+            h.update(b);length-=len(b)
+    return h.hexdigest()

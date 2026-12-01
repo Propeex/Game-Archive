@@ -118,4 +118,75 @@ class Tests(unittest.TestCase):
         with xdelta_engine() as exe:
             subprocess.run([exe,'-e','-D','-s',str(self.src),str(target),str(patch)],check=True,capture_output=True)
         patch_file(self.src,patch,out,file_hashes(target));self.assertEqual(out.read_bytes(),target.read_bytes())
+    def test_ctr_overlay_plan(self):
+        from pathlib import PurePosixPath
+        title=0x0004000001234500
+        p=self.base/'a';p.write_bytes(b'new')
+        plan=ctr_overlay_plan([(PurePosixPath('wrapper/luma/titles/0004000001234500/romfs/text/a.bin'),p),(PurePosixPath('wrapper/luma/titles/0004000001234500/code.bin'),p)],title)
+        self.assertEqual(set(plan),{('romfs',('text','a.bin')),('exefs',('code.bin',))})
+        with self.assertRaises(ValueError):ctr_overlay_plan([(PurePosixPath('luma/titles/0004000001234400/romfs/a.bin'),p)],title)
+        with self.assertRaises(ValueError):ctr_overlay_plan([(PurePosixPath('code.ips'),p)],title)
+        with self.assertRaises(ValueError):ctr_patch_path('../bad')
+        with self.assertRaises(ValueError):ctr_patch_path('C:/bad')
+        with self.assertRaises(ValueError):ctr_patch_path('romfs/CON.bin')
+    def test_ctr_patch_import(self):
+        g=self.s.create('game','3DS 테스트',self.series,2015,'3DS')
+        patch=self.base/'ExtractedRomFS';patch.mkdir();(patch/'a.bin').write_bytes(b'new')
+        self.s.import_bundle(g,'patch',[patch])
+        b=self.s.bundles(g,'patch')[0];self.assertEqual(list(json.loads(b['manifest'])),['ExtractedRomFS/a.bin'])
+        code=self.base/'code.bin';code.write_bytes(b'code')
+        self.s.import_bundle(g,'patch',[code]);self.assertIn('code.bin',json.loads(self.s.bundles(g,'patch')[-1]['manifest']))
+    def test_ctr_reject_encrypted_and_unsafe_zip(self):
+        h=bytearray(512);h[0x100:0x104]=b'NCCH';h[0x104:0x108]=(1).to_bytes(4,'little')
+        p=self.base/'encrypted.cxi';p.write_bytes(h)
+        with self.assertRaisesRegex(ValueError,'복호화'):ctr_ncch_header(p)
+        z=self.base/'unsafe.zip'
+        with zipfile.ZipFile(z,'w') as a:a.writestr('../escape.bin',b'x')
+        with self.assertRaises(ValueError):ctr_unpack_patch([z],self.base,self.base/'unpack')
+        self.assertFalse((self.base/'escape.bin').exists())
+    @unittest.skipUnless(__import__('core').CTR_TOOL_PAYLOADS,'release-only embedded 3DS tools')
+    def test_ctr_native_roundtrip(self):
+        # All contents are synthetic fixtures. No copyrighted ROM or firmware.
+        import struct
+        w=self.base/'ctr';w.mkdir();title=0x0004000001234500
+        with ctr_tools() as engines:
+            tool=engines['3dstool']
+            (w/'romfs').mkdir();(w/'romfs'/'story.txt').write_bytes(b'old story');(w/'romfs'/'keep.txt').write_bytes(b'keep unchanged')
+            ctr_run(tool,['-cvtf','romfs','romfs.bin','--romfs-dir','romfs'],w,[w/'romfs.bin'])
+            (w/'exefs').mkdir();(w/'exefs'/'code.bin').write_bytes(b'original dummy code'*100)
+            header=bytearray(0x200);header[:5]=b'.code'
+            (w/'exefsh.bin').write_bytes(header)
+            ctr_run(tool,['-cvtf','exefs','exefs.bin','--header','exefsh.bin','--exefs-dir','exefs'],w,[w/'exefs.bin'])
+            h=bytearray(0x200);h[0x100:0x104]=b'NCCH';struct.pack_into('<Q',h,0x108,title);struct.pack_into('<Q',h,0x118,title);h[0x112]=2;h[0x18c]=1;h[0x18d]=3;h[0x18f]=4;h[0x150:0x15a]=b'CTR-P-TEST'
+            (w/'header.bin').write_bytes(h)
+            ex=bytearray(0x800);ex[:8]=b'TESTGAME';struct.pack_into('<Q',ex,0x200,title);struct.pack_into('<Q',ex,0x600,title);(w/'exh.bin').write_bytes(ex)
+            source=w/'source.cxi'
+            ctr_run(tool,['-cvtf','cxi',source.name,'--header','header.bin','--exh','exh.bin','--exefs','exefs.bin','--romfs','romfs.bin','--not-encrypt'],w,[source])
+            # Construct a trimmed synthetic card image, including a second untouched partition.
+            card=bytearray(0x4000);card[0x100:0x104]=b'NCSD';struct.pack_into('<Q',card,0x108,title);card[0x18d]=1
+            (w/'cardhdr.bin').write_bytes(card)
+            cci=w/'source.3ds';ctr_run(tool,['-cvt01f','cci',source.name,source.name,cci.name,'--header','cardhdr.bin','--not-pad'],w,[cci])
+            self.assertEqual(set(ctr_ncsd_parts(cci)),{0,1})
+        patch=w/'patch.zip'
+        with zipfile.ZipFile(patch,'w') as z:
+            z.writestr('patch/ExtractedRomFS/story.txt',b'new translated story')
+            z.writestr('patch/ExtractedRomFS/new.txt',b'new asset')
+            z.writestr('patch/ExtractedExeFS/code.bin',b'new dummy code'*100)
+        old=digest(cci);out=w/'patched.3ds';ctr_rebuild(cci,[patch],w,out,output_kind='3ds');self.assertEqual(digest(cci),old)
+        new_parts=ctr_ncsd_parts(out);self.assertEqual(set(new_parts),{0,1})
+        orig=ctr_ncsd_parts(cci);self.assertEqual(ctr_read(cci,*orig[1]),ctr_read(out,*new_parts[1]))
+        with ctr_tools() as engines:
+            # Confirm untouched RomFS asset survived a real rebuild.
+            p=w/'patched0.cxi';ctr_copy_range(out,p,*new_parts[0]);ctr_run(engines['3dstool'],['-xvtf','cxi',p.name,'--romfs','check.bin'],w,[w/'check.bin'])
+            (w/'check').mkdir();ctr_run(engines['3dstool'],['-xvtf','romfs','check.bin','--romfs-dir','check'],w,[w/'check'])
+            self.assertEqual((w/'check'/'keep.txt').read_bytes(),b'keep unchanged')
+            self.assertEqual((w/'check'/'story.txt').read_bytes(),b'new translated story')
+        bad=w/'bad.3ds'
+        with self.assertRaises(ValueError):ctr_rebuild(cci,[patch],w,bad,{'crc32':'00000000'},'3ds')
+        self.assertFalse(bad.exists())
+        # Separate single-content CIA fixture; no fake manual partition.
+        cia=w/'patched.cia';ctr_rebuild(source,[patch],w,cia,output_kind='cia')
+        self.assertEqual(set(ctr_cia_parts(cia)[0]),{0})
+        out2=w/'repatched.cia';ctr_rebuild(cia,[patch],w,out2,output_kind='cia')
+        self.assertEqual(set(ctr_cia_parts(out2)[0]),{0})
 if __name__=='__main__':unittest.main(verbosity=2)
