@@ -650,6 +650,7 @@ def ctr_tools():
                         dest=folder/p.name
                         if dest.exists():raise ValueError('중복 DLL')
                         dest.write_bytes(z.read(info))
+            if name=='3dstool':(folder/'ignore_3dstool.txt').write_text('',encoding='utf-8')
             result[name]=str(exe)
         yield result
 
