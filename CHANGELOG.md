@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.6.0 — 개발 및 배포 검증 진행 중
+## 0.6.0 — 2026-12-02 (GitHub 배포 완료)
+- Windows CI 자동 테스트 37개 통과. 합성 3DS/CXI/CIA 재구성, RomFS 및 ExeFS 변경 내용 확인, 기존 파일 및 다른 파티션 보존, 해시 불일치와 잘못된 ZIP 경로 차단 테스트 성공.
+- [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.6.0) / [Windows 빌드](https://github.com/Propeex/Game-Archive/actions/runs/46704239065). ZIP 및 SHA-256 자산 등록 확인. 실제 상용 게임의 실행/한글화 결과 및 실기 설치 호환성은 미검증.
 - 복호화된 .3ds/.cci/.cxi/.cia 본편의 내부 파일 교체 방식 추가.
 - 한글패치 탭에 ZIP 또는 폴더를 드래그하고 한글판 생성 버튼에서 선택. RomFS/ExtractedRomFS, ExeFS/ExtractedExeFS, code.bin 및 DecryptedExHeader.bin 패치 지원.
 - Luma 형식의 Title ID가 있는 경로는 원본 ID와 비교. 여러 패치 버전/중복 경로/위험한 ZIP 경로 차단. RAR/7z는 직접 풀어서 등록.

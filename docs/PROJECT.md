@@ -48,3 +48,5 @@
 - 3dstool v1.2.6 및 makerom v0.19.0 내장. 기존 전체 ROM IPS/Xdelta 기능 보존.
 - 암호화된 원본, DLC/업데이트 CIA, 내부 code.ips/BPS, 전체 RomFS 이미지, 특수 다중 콘텐츠 CIA는 미지원. 재구성 파일은 정식 Nintendo 서명 파일이 아니며 실제 게임 및 기기에서의 구동은 별도 확인 필요.
 - ROM, BIOS, 암호 키 및 실제 한글패치 파일은 포함하지 않음. 테스트에는 합성 데이터만 사용.
+
+- v0.6.0 배포 완료: 릴리스 소스 커밋 7248c35d596a2e60e8c6ec191242a80f81fb90c9; Windows CI 37개 자동 테스트 통과. [빌드](https://github.com/Propeex/Game-Archive/actions/runs/46704239065) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.6.0). 3dstool 및 makerom 배포 ZIP의 SHA-256을 빌드에 고정했다. 패키지에서 별도 키 자료 제외. 실제 상용 게임 구동 및 실기 설치는 미검증.
