@@ -676,7 +676,7 @@ class Main(QMainWindow):
     def manual_wua(self,id,bid):
         if self.manual_session:return self.show_manual_cia()
         # Use a private temporary directory; the original file is never edited.
-        temp=tempfile.TemporaryDirectory(prefix='GameArchiveManualWUA-');work=Path(temp.name);session={}
+        temp=tempfile.TemporaryDirectory(prefix='GameArchiveManualWUA-',dir=self.store.root);work=Path(temp.name);session={}
         state={'temp':temp,'work':work,'session':session,'id':id,'name':self.store.get(id)['name'],'format':'WUA'}
         self.manual_session=state
         def extract(s):session.update(s.prepare_wua(id,bid,work))
@@ -704,7 +704,7 @@ class Main(QMainWindow):
             keys=self.ctr_key_dialog(src,ctr_base_mode(src),'본편')
             if keys is None:return
         except Exception as e:return self.error(e)
-        temp=tempfile.TemporaryDirectory(prefix='GameArchiveManualCIA-');work=Path(temp.name);session={}
+        temp=tempfile.TemporaryDirectory(prefix='GameArchiveManualCIA-',dir=self.store.root);work=Path(temp.name);session={}
         state={'temp':temp,'work':work,'session':session,'id':id,'name':self.store.get(id)['name'],'expected':expected}
         self.manual_session=state
         def extract(s):
@@ -801,7 +801,7 @@ class Main(QMainWindow):
         try:expected=expected_hashes({key:field.text() for key,field in result_fields.items()})
         except ValueError as e:return self.error(e)
         def task(s):
-            with tempfile.TemporaryDirectory() as t:
+            with tempfile.TemporaryDirectory(prefix='GameArchivePatch-',dir=s.root) as t:
                 out=Path(t)/('output'+src.suffix);patch_file(src,pat,out,expected,getattr(s,'progress',None))
                 if wua_binary:wua_read_content(out,None,getattr(s,'progress',None))
                 s.import_bundle(id,'korean',[out])

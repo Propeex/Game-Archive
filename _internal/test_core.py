@@ -436,7 +436,7 @@ class Tests(unittest.TestCase):
         b=self.s.bundles(g,'update')[0];self.assertEqual(b['id'],bid)
         managed=self.s.bundle_files(b);self.assertEqual(len(managed),1)
         self.assertEqual(managed[0].name,'게임 업데이트.wua')
-        self.assertEqual(len(copied),1);self.assertEqual(copied[0].suffix,'.wua')
+        self.assertEqual(copied,[]) # verified output is moved, not copied
         read=wua_read_content(managed[0],require_base=False)
         self.assertEqual({p[1:]:h for p,h in read['manifest'].items()},before)
         self.assertIn(('0005000e12345678_v32','content','empty'),read['dirs'])
@@ -468,6 +468,31 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'SHA-256 불일치'):self.s.convert_wua_addon(g,oldid)
         self.assertTrue(root.is_dir());self.assertEqual(self.s.bundles(g,'update')[0]['id'],oldid)
         self.assertFalse(self.s.bundles(g,'update',deleted=1));self.assertFalse(list(self.s.root.glob('GameArchiveWUAImport-*')))
+    def test_wua_verified_hash_and_no_copy_registration(self):
+        from unittest.mock import patch
+        g=self.s.create('game','게임',self.series,2013,'WIIU')
+        src=self.make_wua_decrypted_folder(self.base/'game','0005000012345678',0)
+        # Input data is never moved; only verified generated archive is moved.
+        with patch('core.shutil.copy2',side_effect=AssertionError('unexpected copy')):
+            bid=self.s.import_bundle(g,'original',[src],'일본')
+        b=self.s.bundles(g,'original')[0];self.assertEqual(b['id'],bid)
+        p=self.s.bundle_files(b)[0];original_sha=digest(p)
+        result=wua_read_content(p,expected_sha256=original_sha)
+        self.assertEqual(result['archive_sha256'],original_sha)
+        self.assertEqual(json.loads(b['manifest']),{p.name:original_sha})
+        self.assertTrue((src/'code'/'game.rpx').exists())
+        with self.assertRaisesRegex(ValueError,'SHA-256 불일치'):wua_read_content(p,self.base/'wrong',expected_sha256='0'*64)
+        self.assertFalse((self.base/'wrong').exists())
+        with self.assertRaisesRegex(ValueError,'이미 등록'):self.s.import_bundle(g,'original',[src],'일본')
+        work=self.base/'work';work.mkdir()
+        with patch('core.digest',side_effect=AssertionError('redundant source hash')):
+            session=self.s.prepare_wua(g,bid,work)
+        self.assertEqual(session['hash'],original_sha)
+        (session['edit']/'0005000012345678_v0'/'content'/'data.bin').write_bytes(b'patched')
+        with patch('core.shutil.copy2',side_effect=AssertionError('unexpected copy')):
+            kr=self.s.finish_wua(g,session,work)
+        kb=self.s.bundles(g,'korean')[0];self.assertEqual(kb['id'],kr)
+        self.assertEqual(self.s.status(kb,True),2);self.assertEqual(digest(p),original_sha)
     def test_hierarchy(self):
         v=self.s.create('version','리메이크',self.game,2010,'NDS');self.s.update(v,recommended=1);self.s.update(self.game,recommended=1);self.assertFalse(self.s.get(v)['recommended']);sub=self.s.create('subseries','하위',self.series);self.s.move(self.game,sub);self.assertTrue(self.s.path(v).exists());self.assertEqual(self.s.get(self.game)['parent'],sub)
         with self.assertRaises(ValueError):self.s.move(sub,sub)

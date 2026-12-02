@@ -388,6 +388,39 @@ class Store(Archive):
         # recoverable trash, never delete it. User confirms this in the UI.
         self.trash(b)
         return new
+    def _register_generated_wua(self,id,role,out,result,region='',memo=''):
+        # Called only with private, freshly produced and fully read-back verified
+        # WUA outputs. Never move a user-selected source file.
+        import errno
+        out=Path(out);row=self.get(id);progress=getattr(self,'progress',None)
+        if row['platform']!='WIIU' or not row['platform_active'] or role not in ('original','korean','update','dlc'):raise ValueError('WUA 결과 등록 대상 오류')
+        if role=='original' and region not in ('일본','북미','유럽','세계','한국'):raise ValueError('지역을 선택하세요.')
+        titles=result['titles'];sha=result['archive_sha256']
+        if role in ('update','dlc'):wua_validate_addon_titles(titles,role)
+        if not out.is_file() or wua_reparse(out) or not re.fullmatch('[0-9a-f]{64}',sha):raise ValueError('검증된 WUA 결과가 없습니다.')
+        for b in self.bundles(id,role):
+            if sha in json.loads(b['manifest']).values() and self.status(b)==2:raise ValueError('이미 등록된 동일 파일 묶음입니다.')
+        base=canonical_name(row['name'],role,region,any(x.lower().startswith('0005000e') for x in titles),any(x.lower().startswith('0005000c') for x in titles))
+        bid=uuid.uuid4().hex;root=self.role_path(id,role)/bid;root.mkdir(parents=True,exist_ok=False)
+        dst=root/(base+'.wua');moved=False
+        try:
+            report_progress(progress,'검증된 WUA 라이브러리 등록')
+            try:out.rename(dst);moved=True
+            except OSError as exc:
+                if exc.errno!=errno.EXDEV and getattr(exc,'winerror',None)!=17:raise
+                root.rmdir()
+                return self.import_bundle(id,role,[out],region,memo,wua_titles=titles)
+            stamp(dst,row['year'],row['month'],row['day'])
+            with self.db:
+                self.db.execute('INSERT INTO bundles VALUES(?,?,?,?,?,?,0)',(bid,id,role,region,memo,json.dumps({dst.name:sha},ensure_ascii=False)))
+                self.db.execute('INSERT INTO source_hashes VALUES(?,?)',(bid,json.dumps([sha])))
+                self.db.execute('INSERT OR IGNORE INTO tabs VALUES(?,?)',(id,role))
+                self.db.execute('INSERT INTO wua_contents VALUES(?,?)',(bid,json.dumps(titles)))
+            return bid
+        except Exception:
+            if moved:dst.rename(out)
+            if root.exists():root.rmdir()
+            raise
     def verify_wua_bundle(self,b):
         root=self.bundle_root(b);manifest=json.loads(b['manifest']);files=self.bundle_files(b)
         if len(files)!=len(manifest) or {p.relative_to(root).as_posix() for p in regular_files(root)}!=set(manifest):raise ValueError('등록된 Wii U 파일 묶음이 변경되었거나 누락되었습니다.')
@@ -398,27 +431,31 @@ class Store(Archive):
         if not update_id and not dlc_id:raise ValueError('적용할 업데이트 또는 DLC를 선택하세요.')
         base=next((b for b in self.wua_sources(id) if b['id']==base_id),None)
         if not base:raise ValueError('원본 WUA가 누락되었습니다.')
-        src=self.verify_wua_bundle(base)[0];sources=[('original',src)]
+        src=self.bundle_files(base)[0];sources=[('original',src)]
+        archive_hashes={src:next(iter(json.loads(base['manifest']).values()))}
         for role,bid in (('update',update_id),('dlc',dlc_id)):
             if not bid:continue
             b=next((b for b in self.wua_addons(id,role) if b['id']==bid),None)
             if not b:raise ValueError(ROLES[role]+' 파일이 누락되었습니다.')
-            files=self.verify_wua_bundle(b)
-            sources.append((role,files[0] if len(files)==1 and files[0].suffix.lower()=='.wua' else self.bundle_root(b)))
+            files=self.bundle_files(b)
+            if len(files)==1 and len(json.loads(b['manifest']))==1 and files[0].suffix.lower()=='.wua':
+                archive_hashes[files[0]]=next(iter(json.loads(b['manifest']).values()))
+                sources.append((role,files[0]))
+            else:
+                self.verify_wua_bundle(b);sources.append((role,self.bundle_root(b)))
         with tempfile.TemporaryDirectory(prefix='GameArchiveWUAAddons-',dir=self.root) as t:
             out=Path(t)/'combined.wua'
-            result=wua_merge(sources,Path(t),out,getattr(self,'progress',None))
+            result=wua_merge(sources,Path(t),out,getattr(self,'progress',None),archive_hashes)
             memo=' · '.join(('업데이트 v' if x.lower().startswith('0005000e') else 'DLC v')+x.split('_v')[1] for x in result['titles'] if x.lower().startswith(('0005000e','0005000c')))
-            return self.import_bundle(id,'original',[out],base['region'],memo,wua_titles=result['titles'])
+            return self._register_generated_wua(id,'original',out,result,base['region'],memo)
 
     def prepare_wua(self,id,bid,work):
         b=next((b for b in self.wua_sources(id) if b['id']==bid),None)
         if not b:raise ValueError('WUA 원본이 누락되었거나 올바르지 않습니다.')
         src=self.bundle_files(b)[0];progress=getattr(self,'progress',None)
         expected=next(iter(json.loads(b['manifest']).values()))
-        if digest(src,progress=progress,stage='등록 원본 SHA-256 확인')!=expected:raise ValueError('등록된 원본 WUA가 변경되었습니다.')
         edit=Path(work)/'WUA_Unpacked'
-        result=wua_read_content(src,edit,progress)
+        result=wua_read_content(src,edit,progress,expected_sha256=expected)
         return {'edit':edit,'original':result,'source':bid,'hash':expected}
     def finish_wua(self,id,session,work):
         b=next((b for b in self.wua_sources(id) if b['id']==session['source']),None)
@@ -427,8 +464,8 @@ class Store(Archive):
         if digest(src,progress=progress,stage='등록 원본 SHA-256 확인')!=session['hash']:raise ValueError('작업 중 원본 WUA가 변경되었습니다.')
         out=Path(work)/(canonical_name(self.get(id)['name'],'korean')+'.wua')
         out.unlink(missing_ok=True)
-        wua_pack(session['edit'],out,progress,session['original'])
-        try:return self.import_bundle(id,'korean',[out])
+        result=wua_pack(session['edit'],out,progress,session['original'])
+        try:return self._register_generated_wua(id,'korean',out,result)
         finally:out.unlink(missing_ok=True)
     def patch_sources(self,id,prefer_updated=True):
         rows=[b for b in self.bundles(id,'original') if self.status(b)==2 and len(json.loads(b['manifest']))==1]
@@ -446,7 +483,7 @@ class Store(Archive):
         src=self.bundle_files(base)[0];upd=self.bundle_files(update)[0]
         if keys is None: title,version=ctr_update_info(upd)
         else: title,version,_=ctr_update_metadata(upd)
-        with tempfile.TemporaryDirectory(prefix='GameArchiveUpdateROM-') as t:
+        with tempfile.TemporaryDirectory(prefix='GameArchiveUpdateROM-',dir=self.root) as t:
             if keys is not None:
                 report_progress(getattr(self,'progress',None),'업데이트 CIA 복호화 및 검증 중')
                 decoded=Path(t)/'decrypted.cia'
@@ -463,7 +500,7 @@ class Store(Archive):
         b=next((x for x in self.bundles(id,'dlc') if x['id']==bid and self.status(x)==2),None)
         if not b:raise ValueError('DLC 파일이 누락되었습니다.')
         src=self.bundle_files(b)[0]
-        with tempfile.TemporaryDirectory(prefix='GameArchiveDLC-') as t:
+        with tempfile.TemporaryDirectory(prefix='GameArchiveDLC-',dir=self.root) as t:
             out=Path(t)/'dlc.cia'
             title,version=ctr_prepare_cia(src,out,keys,getattr(self,'progress',None),dlc=True)
             return self.import_bundle(id,'dlc',[out],memo=f'복호화 작업용 · {title:016x} · v{version} (서명 미검증)')
@@ -624,7 +661,7 @@ class Store(Archive):
             with tempfile.TemporaryDirectory(prefix='GameArchiveWUAImport-',dir=self.root) as work:
                 out=Path(work)/'converted.wua'
                 result=wua_pack(source,out,progress,require_base=not addon,prepared_plan=prepared)
-                return self.import_bundle(id,role,[out],region,memo,wua_titles=result['titles'])
+                return self._register_generated_wua(id,role,out,result,region,memo)
         plan,warnings=import_plan(paths)
         if code=='3DS' and role=='patch' and len(paths)==1:
             source=Path(paths[0])
@@ -667,7 +704,7 @@ class Store(Archive):
         hashes=sorted(digest(src,progress=progress,stage=f'원본 SHA-256 검사 ({i}/{len(plan)}) · {src.name}') for i,src in enumerate(plan.values(),1))
         for b in self.bundles(id,role):
             stored=self.db.execute('SELECT hashes FROM source_hashes WHERE bundle=?',(b['id'],)).fetchone()
-            if self.status(b) == 2 and (hashes==sorted(json.loads(b['manifest']).values()) or (stored and hashes==json.loads(stored[0]))):raise ValueError('이미 등록된 동일 파일 묶음입니다.')
+            if (hashes==sorted(json.loads(b['manifest']).values()) or (stored and hashes==json.loads(stored[0]))) and self.status(b)==2:raise ValueError('이미 등록된 동일 파일 묶음입니다.')
         bid=uuid.uuid4().hex; root=self.role_path(id,role)/bid; root.mkdir(parents=True,exist_ok=False)
         base=canonical_name(row['name'],role,region,applied_update is not None or any(x.lower().startswith('0005000e') for x in wua_titles or ()),any(x.lower().startswith('0005000c') for x in wua_titles or ()))
         # Single files rename except fixed-name systems. Complex sets preserve exact names/paths to avoid broken references.
@@ -998,11 +1035,13 @@ def wua_footer_hash(f,size,footer,progress=None):
         h.update(b);left-=len(b);done+=len(b)
         if time.monotonic()-last>=0.25:
             report_progress(progress,'WUA 무결성 검사',done,size);last=time.monotonic()
+    actual=h.copy();actual.update(footer)
     h.update(footer[:96]+bytes(32)+footer[128:])
     if h.digest()!=footer[96:128]:raise ValueError('WUA 내부 SHA-256 불일치')
     report_progress(progress,'WUA 무결성 검사',size,size)
+    return actual.hexdigest()
 
-def wua_index(f,progress=None,require_base=True,verify_hash=True):
+def wua_index(f,progress=None,require_base=True,verify_hash=True,verified=None):
     import struct
     f.seek(0,2);size=f.tell()
     if not 144<size<=WUA_MAX_BYTES+6*WUA_META_LIMIT:raise ValueError('지원하지 않는 WUA 크기')
@@ -1019,7 +1058,9 @@ def wua_index(f,progress=None,require_base=True,verify_hash=True):
     if any(n>WUA_META_LIMIT for _,n in sections[1:]) or not records[1] or records[1]%40 or not tree[1] or tree[1]%16:
         raise ValueError('잘못된 WUA 인덱스')
     if tree[1]//16>1000001:raise ValueError('WUA 파일 수 제한 초과')
-    if verify_hash:wua_footer_hash(f,size,footer,progress)
+    if verify_hash:
+        archive_sha256=wua_footer_hash(f,size,footer,progress)
+        if verified is not None:verified['archive_sha256']=archive_sha256
     offsets=wua_read_exact(f,*records);name_data=wua_read_exact(f,*names);nodes=wua_read_exact(f,*tree)
     count=len(nodes)//16
     def entry(i):return struct.unpack_from('>IIII',nodes,i*16)
@@ -1088,13 +1129,15 @@ def wua_index(f,progress=None,require_base=True,verify_hash=True):
     if pos!=data[1] or len(block_offsets)<minimum_blocks:raise ValueError('WUA 압축 데이터 길이 불일치')
     return dirs,files,block_offsets,total,titles,duplicates
 
-def wua_read_content(source,destination=None,progress=None,require_base=True):
+def wua_read_content(source,destination=None,progress=None,require_base=True,expected_sha256=None):
     source=Path(source)
     if source.suffix.lower()!='.wua' or not source.is_file() or wua_reparse(source):
         raise ValueError('일반 WUA 파일을 선택하세요.')
     zstd=wua_zstd();dest=Path(destination) if destination is not None else None
     with source.open('rb') as f:
-        dirs,files,blocks,total,titles,duplicates=wua_index(f,progress,require_base)
+        verified={}
+        dirs,files,blocks,total,titles,duplicates=wua_index(f,progress,require_base,verified=verified)
+        if expected_sha256 is not None and verified['archive_sha256']!=expected_sha256:raise ValueError('등록된 원본 WUA SHA-256 불일치')
         mapping=wua_disk_mapping(dirs,files) if dest is not None else {}
         if dest is not None:
             if os.path.lexists(dest):raise ValueError('WUA 작업 폴더가 이미 존재합니다.')
@@ -1131,7 +1174,7 @@ def wua_read_content(source,destination=None,progress=None,require_base=True):
         except Exception:
             if dest is not None:shutil.rmtree(dest,ignore_errors=True)
             raise
-    result={'titles':titles,'dirs':dirs,'manifest':manifest}
+    result={'titles':titles,'dirs':dirs,'manifest':manifest,**verified}
     if duplicates:result['duplicates']=duplicates
     if dest is not None and any(k!=v for k,v in mapping.items()):result['disk_mapping']=mapping
     return result
@@ -1159,7 +1202,7 @@ def wua_pack(root,out,progress=None,original=None,require_base=True,allow_unchan
                 f.write(data);h.update(data)
             def write_block(data):
                 nonlocal block_count
-                compressed=zstd.compress(data,level=6)
+                compressed=zstd.compress(data,level=3) # independent 64KiB blocks; faster lossless preset
                 if len(compressed)>=WUA_BLOCK:compressed=data
                 if block_count%16==0:records.append([f.tell(),*[0]*16])
                 records[-1][1+block_count%16]=len(compressed)-1;block_count+=1
@@ -1339,7 +1382,7 @@ def wua_addon_plan(plan,role):
     if sidecars and not apps:raise ValueError('설치 패키지와 섞인 업데이트/DLC는 복호화된 code/app.xml로 타이틀 ID를 확인해야 합니다.')
     return result,(title,)
 
-def wua_merge(sources,work,out,progress=None):
+def wua_merge(sources,work,out,progress=None,archive_hashes=None):
     # Each update/DLC is a complete independent title. Never overlay files
     # onto the base game; Cemu mounts the matching title at runtime.
     work=Path(work);merged=work/'merged';merged.mkdir()
@@ -1347,7 +1390,7 @@ def wua_merge(sources,work,out,progress=None):
     def take(role,source,index):
         stage=work/('part-'+str(index))
         if Path(source).is_file():
-            result=wua_read_content(source,stage,progress,require_base=role=='original')
+            result=wua_read_content(source,stage,progress,require_base=role=='original',expected_sha256=(archive_hashes or {}).get(Path(source)))
         else:
             stage.mkdir()
             dirs,files,total,titles=wua_folder_plan(source,require_base=False)
