@@ -499,13 +499,15 @@ class Main(QMainWindow):
         region=memo=''
         if role=='original':
             region,memo=guess([Path(p).name for p in paths]);d,f=form_dialog(self,'원본 지역 및 버전');c=QComboBox();c.addItems(['선택','일본','북미','유럽','세계','한국']);c.setCurrentText(region or '선택');f.addRow('발매 지역',c);m=QLineEdit(memo);f.addRow('버전 메모',m)
+            if self.store.get(id)['platform']=='GC' and any(Path(p).suffix.lower() in GC_N64_SUFFIXES for p in paths):
+                note=QLabel('GC판에서 추출된 N64 ROM은 원래 데이터 그대로 보관합니다. GC 디스크 이미지가 아니며, 실제 GC판 출처는 직접 확인하세요.');note.setWordWrap(True);f.addRow(note)
             if d.exec()!=QDialog.DialogCode.Accepted:return
             region=c.currentText();memo=m.text()
             if region=='선택':return self.error('지역을 선택하세요.')
         if role=='aux':
             memo,ok=QInputDialog.getText(self,'파일 메모','구동 관련 파일 메모 (선택)')
             if not ok:return
-        self.set_slot_tab(id,role);self.run(lambda s:s.import_bundle(id,role,paths,region,memo), 'GC/Wii RVZ 확인 및 ISO 변환 중…' if self.store.get(id)['platform'] in ('WII','GC') and role in ('original','korean') else '파일 처리 중…')
+        self.set_slot_tab(id,role);self.run(lambda s:s.import_bundle(id,role,paths,region,memo), 'GC/Wii RVZ 확인 및 ISO 변환 중…' if self.store.get(id)['platform'] in ('WII','GC') and role in ('original','korean') and any(Path(p).suffix.lower()=='.rvz' for p in paths) else '파일 처리 중…')
     def apply_update_rom(self,id):
         bases=self.store.patch_sources(id,False);updates=[b for b in self.store.bundles(id,'update') if self.store.status(b)==2]
         if not bases or not updates:return

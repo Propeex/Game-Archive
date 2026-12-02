@@ -118,7 +118,7 @@ PREFERRED_FORMATS={
     'DC':'GDI 전체 묶음 (원본·패치용) · CHD (압축 보관)',
     'PS2':'ISO 또는 BIN/CUE (원본·패치용) · CHD (압축 보관)',
     'PSP':'ISO (패치용) · CSO/CHD (압축 보관)',
-    'GC':'ISO (패치용) · RVZ (무손실 압축; 등록 시 ISO 변환)',
+    'GC':'ISO (패치용) · RVZ (무손실 압축; 등록 시 ISO 변환) · GC판에서 추출한 N64 ROM (Z64/N64/V64/64, 헤더 확인 후 보관)',
     'WII':'ISO (패치용) · RVZ (무손실 압축; 등록 시 ISO 변환)',
     'WIIU':'WUA (분해·재조립 지원) · WUD/WUX (원본 디스크 보존)',
     '3DS':'CIA 또는 3DS/CCI (CIA 수동 분해 지원)',

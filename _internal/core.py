@@ -7,6 +7,16 @@ from pathlib import Path
 
 HASH_LENGTHS={'md5':32,'crc32':8,'sha256':64}
 BINARY_PATCH_SUFFIXES=('.ips','.bps','.xdelta','.xdelta3','.vcdiff')
+# Some GameCube releases (e.g. Zelda OoT GC) contain extracted N64 ROMs.
+GC_N64_SUFFIXES=('.z64','.n64','.v64','.64')
+N64_ROM_HEADERS=(b'\x80\x37\x12\x40',b'\x37\x80\x40\x12',b'\x40\x12\x37\x80')
+def gc_n64_extract(path):
+    path=Path(path)
+    if path.suffix.lower() not in GC_N64_SUFFIXES:return False
+    with path.open('rb') as f:header=f.read(4)
+    if path.stat().st_size<64 or header not in N64_ROM_HEADERS:
+        raise ValueError('GC 추출 N64 ROM 헤더 오류: '+path.name+' (Z64/N64/V64 형식 확인 필요)')
+    return True
 def file_hashes(p):
     md=hashlib.md5(); sha=hashlib.sha256(); crc=0
     with Path(p).open('rb') as f:
@@ -566,7 +576,12 @@ class Store(Archive):
         if applied_update is not None and (code!='3DS' or role!='original' or len(plan)!=1):raise ValueError('잘못된 업데이트 적용판')
         # Incomplete descriptor sets are not silently treated as complete.
         if warnings: raise ValueError('연결 파일 누락: '+'; '.join(warnings[:5]))
-        if role in ('original','korean') and pinfo.get('ext') and not any(p.suffix.lower().lstrip('.') in pinfo['ext']+['zip','7z','rar'] for p in plan):raise ValueError('해당 기종의 알려진 게임 파일 형식이 아닙니다.')
+        gc_extract=False
+        if code=='GC' and role in ('original','korean'):
+            # Accept the payload as-is under the user's selected GC release;
+            # do not infer GameCube origin from the header or convert byte order.
+            gc_extract=any([gc_n64_extract(src) for src in plan.values()])
+        if role in ('original','korean') and pinfo.get('ext') and not gc_extract and not any(p.suffix.lower().lstrip('.') in pinfo['ext']+['zip','7z','rar'] for p in plan):raise ValueError('해당 기종의 알려진 게임 파일 형식이 아닙니다.')
         if role=='original' and region not in ('일본','북미','유럽','세계','한국'):raise ValueError('지역을 선택하세요.')
         rvz={k:rvz_header(src,code) for k,src in plan.items() if code in ('WII','GC') and role in ('original','korean') and src.suffix.lower()=='.rvz'}
         hashes=sorted(digest(src,progress=progress,stage=f'원본 SHA-256 검사 ({i}/{len(plan)}) · {src.name}') for i,src in enumerate(plan.values(),1))

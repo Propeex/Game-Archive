@@ -227,6 +227,39 @@ class Tests(unittest.TestCase):
         self.s.import_bundle(g,'patch',[internal])
         self.assertEqual(self.s.binary_patches(g),[])
         self.assertEqual(self.s.bundle_files(self.s.bundles(g,'patch')[0])[0].name,'code.bps')
+    def test_gc_n64_extracted_rom_import_and_patch(self):
+        game=self.s.create('game','시간의 오카리나 GC',self.series,2002,'GC')
+        for i,(ext,header) in enumerate(zip(('.z64','.n64','.v64','.64'),(*N64_ROM_HEADERS,N64_ROM_HEADERS[0]))):
+            source=self.base/('gc_extract'+ext);data=header+bytes([i+1])*124;source.write_bytes(data)
+            bid=self.s.import_bundle(game,'original',[source],'일본',str(i))
+            row=next(b for b in self.s.bundles(game,'original') if b['id']==bid)
+            managed=self.s.bundle_files(row)[0]
+            self.assertEqual(managed.name,'시간의 오카리나 GC 일본판'+ext)
+            self.assertEqual(managed.read_bytes(),data)
+            self.assertEqual(source.read_bytes(),data)
+            self.assertEqual(self.s.status(row,True),2)
+        self.assertEqual(len(self.s.patch_sources(game)),4)
+        self.assertEqual(self.s.get(game)['platform'],'GC')
+        src=self.s.bundle_files(self.s.patch_sources(game)[0])[0]
+        target=src.read_bytes()[:64]+b'Korean'+src.read_bytes()[70:]
+        commands=self.bps_number(((len(target)-1)<<2)|1)+target
+        patch=self.base/'translation.bps';patch.write_bytes(self.bps_fixture(src.read_bytes(),target,commands))
+        out=self.base/'translated.z64';patch_file(src,patch,out)
+        self.s.import_bundle(game,'korean',[out])
+        kr=self.s.bundle_files(self.s.bundles(game,'korean')[0])[0]
+        self.assertEqual(kr.name,'시간의 오카리나 GC.z64')
+        self.assertEqual(kr.read_bytes(),target)
+        self.assertEqual(self.s.collect(game),2)
+    def test_gc_n64_extract_rejects_invalid_header(self):
+        game=self.s.create('game','GC',self.series,2002,'GC')
+        bad=self.base/'invalid.z64';bad.write_bytes(b'not a ROM'*20)
+        with self.assertRaisesRegex(ValueError,'N64 ROM 헤더 오류'):self.s.import_bundle(game,'original',[bad],'일본')
+        tiny=self.base/'tiny.64';tiny.write_bytes(N64_ROM_HEADERS[0])
+        with self.assertRaisesRegex(ValueError,'N64 ROM 헤더 오류'):self.s.import_bundle(game,'korean',[tiny])
+        good=self.base/'good.z64';good.write_bytes(N64_ROM_HEADERS[0]+bytes(124))
+        wii=self.s.create('game','Wii',self.series,2006,'WII')
+        with self.assertRaises(ValueError):self.s.import_bundle(wii,'original',[good],'일본')
+        self.assertFalse(self.s.bundles(game))
     def test_hierarchy(self):
         v=self.s.create('version','리메이크',self.game,2010,'NDS');self.s.update(v,recommended=1);self.s.update(self.game,recommended=1);self.assertFalse(self.s.get(v)['recommended']);sub=self.s.create('subseries','하위',self.series);self.s.move(self.game,sub);self.assertTrue(self.s.path(v).exists());self.assertEqual(self.s.get(self.game)['parent'],sub)
         with self.assertRaises(ValueError):self.s.move(sub,sub)
