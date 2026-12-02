@@ -422,6 +422,52 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'외부의 파일'):self.s.import_bundle(g,'korean',[root])
         (update/'code'/'app.xml').unlink()
         with self.assertRaises(ValueError):self.s.import_bundle(g,'update',[update])
+    def test_wua_addon_folder_direct_pack_and_legacy_conversion(self):
+        from unittest.mock import patch
+        g=self.s.create('game','게임',self.series,2013,'WIIU')
+        source=self.make_wua_decrypted_folder(self.base/'update','0005000e12345678',32,'0005000012345678')
+        for i in range(1024):(source/'content'/f'file{i:04d}.bin').write_bytes(str(i).encode())
+        before={p.relative_to(source).parts:digest(p) for p in source.rglob('*') if p.is_file()}
+        real_copy=shutil.copy2;copied=[]
+        def track(src,dst,*args,**kwargs):
+            copied.append(Path(src));return real_copy(src,dst,*args,**kwargs)
+        with patch('core.shutil.copy2',side_effect=track):
+            bid=self.s.import_bundle(g,'update',[source])
+        b=self.s.bundles(g,'update')[0];self.assertEqual(b['id'],bid)
+        managed=self.s.bundle_files(b);self.assertEqual(len(managed),1)
+        self.assertEqual(managed[0].name,'게임 업데이트.wua')
+        self.assertEqual(len(copied),1);self.assertEqual(copied[0].suffix,'.wua')
+        read=wua_read_content(managed[0],require_base=False)
+        self.assertEqual({p[1:]:h for p,h in read['manifest'].items()},before)
+        self.assertIn(('0005000e12345678_v32','content','empty'),read['dirs'])
+        self.assertEqual(before,{p.relative_to(source).parts:digest(p) for p in source.rglob('*') if p.is_file()})
+        # Simulate the pre-v0.9.26 multi-file registration without losing data.
+        dlc=self.make_wua_decrypted_folder(self.base/'dlc','0005000c12345678',1,'0005000012345678')
+        oldid='1'*32;oldroot=self.s.role_path(g,'dlc')/oldid;oldroot.mkdir(parents=True)
+        title='0005000c12345678_v1';shutil.copytree(dlc,oldroot/title)
+        manifest={p.relative_to(oldroot).as_posix():digest(p) for p in oldroot.rglob('*') if p.is_file()}
+        with self.s.db:
+            self.s.db.execute('INSERT INTO bundles VALUES(?,?,?,?,?,?,0)',(oldid,g,'dlc','','legacy',json.dumps(manifest)))
+            self.s.db.execute('INSERT INTO wua_contents VALUES(?,?)',(oldid,json.dumps([title])))
+        old=self.s.bundles(g,'dlc')[0];self.assertTrue(self.s.legacy_wua_addon(old))
+        new=self.s.convert_wua_addon(g,oldid);b=self.s.bundles(g,'dlc')[0]
+        self.assertEqual(b['id'],new);self.assertEqual(self.s.bundle_files(b)[0].name,'게임 DLC.wua')
+        self.assertEqual(wua_read_content(self.s.bundle_files(b)[0],require_base=False)['manifest'],{tuple(Path(p).parts):h for p,h in manifest.items()})
+        trashed=self.s.bundles(g,'dlc',deleted=1)[0];self.assertEqual(trashed['id'],oldid)
+        self.assertEqual({p.relative_to(self.s.bundle_root(trashed)).as_posix():digest(p) for p in self.s.bundle_files(trashed)},manifest)
+        self.assertTrue(dlc.is_dir())
+    def test_wua_addon_folder_conversion_failure_preserves_old(self):
+        g=self.s.create('game','게임',self.series,2013,'WIIU')
+        source=self.make_wua_decrypted_folder(self.base/'update','0005000e12345678',32,'0005000012345678')
+        with self.assertRaisesRegex(ValueError,'전용 타이틀'):self.s.import_bundle(g,'dlc',[source])
+        oldid='2'*32;root=self.s.role_path(g,'update')/oldid;root.mkdir(parents=True)
+        shutil.copytree(source,root/'0005000e12345678_v32')
+        manifest={p.relative_to(root).as_posix():digest(p) for p in root.rglob('*') if p.is_file()}
+        with self.s.db:self.s.db.execute('INSERT INTO bundles VALUES(?,?,?,?,?,?,0)',(oldid,g,'update','','',json.dumps(manifest)))
+        (root/'0005000e12345678_v32'/'content'/'data.bin').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError,'SHA-256 불일치'):self.s.convert_wua_addon(g,oldid)
+        self.assertTrue(root.is_dir());self.assertEqual(self.s.bundles(g,'update')[0]['id'],oldid)
+        self.assertFalse(self.s.bundles(g,'update',deleted=1));self.assertFalse(list(self.s.root.glob('GameArchiveWUAImport-*')))
     def test_hierarchy(self):
         v=self.s.create('version','리메이크',self.game,2010,'NDS');self.s.update(v,recommended=1);self.s.update(self.game,recommended=1);self.assertFalse(self.s.get(v)['recommended']);sub=self.s.create('subseries','하위',self.series);self.s.move(self.game,sub);self.assertTrue(self.s.path(v).exists());self.assertEqual(self.s.get(self.game)['parent'],sub)
         with self.assertRaises(ValueError):self.s.move(sub,sub)

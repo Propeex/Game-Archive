@@ -168,8 +168,16 @@ class Job(QThread):
     success=Signal();failed=Signal(str);progress=Signal(str,object,object)
     def __init__(self,root,data,fn):super().__init__();self.root=root;self.data=data;self.fn=fn;self.ok=False
     def run(self):
-        s=None
-        try:s=Store(self.root,self.data);s.progress=self.progress.emit;self.fn(s);self.ok=True;self.success.emit()
+        s=None;last=0.;pending=None
+        def report(stage,done,total):
+            nonlocal last,pending
+            pending=(stage,done,total);now=time.monotonic()
+            if now-last>=0.15:
+                self.progress.emit(*pending);last=now;pending=None
+        try:
+            s=Store(self.root,self.data);s.progress=report;self.fn(s)
+            if pending is not None:self.progress.emit(*pending)
+            self.ok=True;self.success.emit()
         except Exception as e:self.failed.emit(str(e))
         finally:
             if s:s.db.close()
@@ -424,6 +432,8 @@ class Main(QMainWindow):
                     analyze=button('분석',lambda checked=False,b=b:self.analyze_patch(b));analyze.setToolTip('파일 구조 및 패치 형식 확인 (읽기 전용)');line.addWidget(analyze)
                     archive=button('▣',lambda checked=False,b=b:self.act(lambda:self.store.set_archive_only(b,not self.store.is_archive_only(b))))
                     archive.setCheckable(True);archive.setChecked(self.store.is_archive_only(b));archive.setToolTip('보관용 해제 (자동 적용 대상)' if archive.isChecked() else '보관용 설정 (한글판 자동 생성 제외)');archive.setObjectName('archiveOnly');line.addWidget(archive)
+                if code=='WIIU' and role in ('update','dlc') and self.store.legacy_wua_addon(b):
+                    convert=button('WUA 변환',lambda checked=False,b=b:self.convert_wua_addon(id,b));convert.setToolTip('기존 폴더를 검증하여 단일 WUA로 변환');line.addWidget(convert)
                 if code=='3DS' and role=='dlc' and files:
                     dec=button('복호화',lambda checked=False,b=b:self.decrypt_dlc(id,b));dec.setToolTip('DLC 작업용 사본 생성 (공식 서명 없음)');line.addWidget(dec)
                 if files:
@@ -513,10 +523,13 @@ class Main(QMainWindow):
             if not ok:return
         code=self.store.get(id)['platform']
         stage='파일 처리 중…'
-        if role in ('original','korean'):
-            if code=='WIIU' and any(Path(p).is_dir() for p in paths):stage='Wii U 폴더 검증 및 WUA 변환 중…'
-            elif code in ('WII','GC') and any(Path(p).suffix.lower()=='.rvz' for p in paths):stage='GC/Wii RVZ 확인 및 ISO 변환 중…'
+        if code=='WIIU' and role in ('original','korean','update','dlc') and any(Path(p).is_dir() for p in paths):stage='Wii U '+ROLES[role]+' 폴더 검증 및 WUA 변환 중…'
+        elif role in ('original','korean') and code in ('WII','GC') and any(Path(p).suffix.lower()=='.rvz' for p in paths):stage='GC/Wii RVZ 확인 및 ISO 변환 중…'
         self.set_slot_tab(id,role);self.run(lambda s:s.import_bundle(id,role,paths,region,memo),stage)
+    def convert_wua_addon(self,id,b):
+        if self.manual_session:return self.show_manual_cia()
+        if QMessageBox.question(self,'WUA 변환','기존 '+ROLES[b['role']]+' 폴더를 단일 WUA로 변환할까요? 검증 및 등록에 성공한 뒤 기존 보관 폴더만 휴지통으로 이동합니다. 실패하면 기존 파일을 유지합니다.',QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
+        self.set_slot_tab(id,b['role']);self.run(lambda s:s.convert_wua_addon(id,b['id']),'기존 Wii U 폴더 검증 및 WUA 변환 중…')
     def apply_wua_addons(self,id):
         if self.manual_session:return self.show_manual_cia()
         bases=self.store.wua_sources(id);updates=self.store.wua_addons(id,'update');dlcs=self.store.wua_addons(id,'dlc')

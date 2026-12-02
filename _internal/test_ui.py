@@ -68,6 +68,14 @@ class UITests(unittest.TestCase):
         with patch.object(QDialog,'exec',accept),patch.object(self.w,'run',run):self.w.import_files(g,'original',[str(source)])
         self.assertEqual(self.s.bundle_files(self.s.bundles(g,'original')[0])[0].name,'게임 일본판.wua')
         self.assertTrue((source/'code'/'game.rpx').exists())
+    def test_job_progress_coalescing(self):
+        from app import Job
+        events=[]
+        def task(s):
+            for i in range(22618):s.progress('파일 '+str(i),i,22618)
+        j=Job(self.s.root,self.s.data,task);j.progress.connect(lambda *args:events.append(args));j.run()
+        self.assertTrue(j.ok);self.assertLess(len(events),100)
+        self.assertEqual(events[-1],('파일 22617',22617,22618))
     def test_tree_collapsed_start_and_passive_refresh(self):
         series=self.s.create('series','시리즈')
         sub=self.s.create('subseries','세부 시리즈',series)

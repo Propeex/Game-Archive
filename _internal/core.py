@@ -374,6 +374,20 @@ class Store(Archive):
     def wua_addons(self,id,role):
         if role not in ('update','dlc') or self.get(id)['platform']!='WIIU':return []
         return [b for b in self.bundles(id,role) if self.status(b)==2 and self.wua_titles(b)]
+    def legacy_wua_addon(self,b):
+        if b['role'] not in ('update','dlc') or b['deleted'] or self.get(b['node'])['platform']!='WIIU':return False
+        names=list(json.loads(b['manifest']))
+        return bool(names and not (len(names)==1 and Path(names[0]).suffix.lower()=='.wua'))
+    def convert_wua_addon(self,id,bid):
+        b=next((x for x in self.bundles(id) if x['id']==bid and self.legacy_wua_addon(x)),None)
+        if not b:raise ValueError('변환할 기존 Wii U 업데이트/DLC 폴더가 없습니다.')
+        self.verify_wua_bundle(b)
+        self.backup()
+        new=self.import_bundle(id,b['role'],[self.bundle_root(b)],memo=b['memo'])
+        # Only after a verified WUA is registered, move the old copy to the
+        # recoverable trash, never delete it. User confirms this in the UI.
+        self.trash(b)
+        return new
     def verify_wua_bundle(self,b):
         root=self.bundle_root(b);manifest=json.loads(b['manifest']);files=self.bundle_files(b)
         if len(files)!=len(manifest) or {p.relative_to(root).as_posix() for p in regular_files(root)}!=set(manifest):raise ValueError('등록된 Wii U 파일 묶음이 변경되었거나 누락되었습니다.')
@@ -391,7 +405,7 @@ class Store(Archive):
             if not b:raise ValueError(ROLES[role]+' 파일이 누락되었습니다.')
             files=self.verify_wua_bundle(b)
             sources.append((role,files[0] if len(files)==1 and files[0].suffix.lower()=='.wua' else self.bundle_root(b)))
-        with tempfile.TemporaryDirectory(prefix='GameArchiveWUAAddons-') as t:
+        with tempfile.TemporaryDirectory(prefix='GameArchiveWUAAddons-',dir=self.root) as t:
             out=Path(t)/'combined.wua'
             result=wua_merge(sources,Path(t),out,getattr(self,'progress',None))
             memo=' · '.join(('업데이트 v' if x.lower().startswith('0005000e') else 'DLC v')+x.split('_v')[1] for x in result['titles'] if x.lower().startswith(('0005000e','0005000c')))
@@ -600,15 +614,16 @@ class Store(Archive):
         report_progress(progress,'파일 확인 중')
         row=self.get(id);code=row['platform'];pinfo=PLATFORMS.get(code,{})
         if not row['platform_active']:raise ValueError('선택 해제된 기종입니다.')
-        if code=='WIIU' and role in ('original','korean') and any(Path(p).is_dir() for p in paths):
+        if code=='WIIU' and role in ('original','korean','update','dlc') and any(Path(p).is_dir() for p in paths):
             if len(paths)!=1 or not Path(paths[0]).is_dir():raise ValueError('복호화된 Wii U 게임 폴더를 한 개씩 등록하세요.')
             if role=='original' and region not in ('일본','북미','유럽','세계','한국'):raise ValueError('지역을 선택하세요.')
             source=Path(paths[0])
             report_progress(progress,'Wii U 폴더 구조 및 타이틀 정보 검사')
-            prepared=wua_game_folder_plan(source)
+            addon=role in ('update','dlc')
+            prepared=wua_game_folder_plan(source,role if addon else None)
             with tempfile.TemporaryDirectory(prefix='GameArchiveWUAImport-',dir=self.root) as work:
                 out=Path(work)/'converted.wua'
-                result=wua_pack(source,out,progress,prepared_plan=prepared)
+                result=wua_pack(source,out,progress,require_base=not addon,prepared_plan=prepared)
                 return self.import_bundle(id,role,[out],region,memo,wua_titles=result['titles'])
         plan,warnings=import_plan(paths)
         if code=='3DS' and role=='patch' and len(paths)==1:
@@ -625,9 +640,7 @@ class Store(Archive):
                 with next(iter(plan.values())).open('rb') as stream:
                     wua_titles=wua_index(stream,progress,require_base=False)[4]
                 wua_validate_addon_titles(wua_titles,role)
-            else:
-                if len(paths)!=1 or not Path(paths[0]).is_dir():raise ValueError('업데이트/DLC WUA 한 개 또는 복호화된 타이틀 폴더를 등록하세요.')
-                plan,wua_titles=wua_addon_plan(plan,role)
+            else:raise ValueError('업데이트/DLC WUA 한 개 또는 복호화된 타이틀 폴더를 등록하세요.')
         elif role=='dlc':
             if code!='3DS' or len(plan)!=1 or next(iter(plan.values())).suffix.lower()!='.cia':raise ValueError('3DS DLC CIA 한 개를 등록하세요.')
             ctr_cia_metadata(next(iter(plan.values())),dlc=True)
@@ -1243,7 +1256,7 @@ def wua_install_sidecar(name):
     name=name.lower()
     return bool(re.fullmatch(r'[0-9a-f]{8}\.(?:app|h3)',name) or name in ('title.tmd','title.tik','title.cert'))
 
-def wua_game_folder_plan(root):
+def wua_game_folder_plan(root,addon_role=None):
     # Accept one decrypted title directory, or a directory containing
     # complete independent title directories (base + matching add-ons).
     # Recognize installation-package leftovers beside validated titles only.
@@ -1259,17 +1272,21 @@ def wua_game_folder_plan(root):
         # paths inside code/content/meta (which may be referenced by games).
         app=[p for p in files if p[:-2]==prefix and tuple(x.lower() for x in p[-2:])==('code','app.xml')]
         cos=[p for p in files if p[:-2]==prefix and tuple(x.lower() for x in p[-2:])==('code','cos.xml')]
-        if len(app)!=1 or len(cos)!=1:raise ValueError('복호화 타이틀에 code/app.xml 및 code/cos.xml이 필요합니다: '+str(files[meta][0]))
-        title=wua_title_metadata(files[meta][0],files[app[0]][0]);ident=title[:16]
+        if len(app)>1 or len(cos)>1 or (not addon_role and (len(app)!=1 or len(cos)!=1)):raise ValueError('복호화 타이틀의 code/app.xml 및 code/cos.xml을 확인하세요: '+str(files[meta][0]))
+        if addon_role and not app and any(p[:-1]==prefix and wua_install_sidecar(p[-1]) for p in files):raise ValueError('설치 패키지와 섞인 업데이트/DLC는 복호화된 code/app.xml로 타이틀 ID를 확인해야 합니다.')
+        title=wua_title_metadata(files[meta][0],files[app[0]][0] if app else None);ident=title[:16]
         if ident in identities:raise ValueError('같은 Title ID의 타이틀이 여러 개 있습니다: '+title)
         identities.add(ident)
         if ident.startswith('00050000'):base_ids.append(ident)
         elif not ident.startswith(('0005000e','0005000c')):raise ValueError('지원하지 않는 Wii U 타이틀 종류: '+title)
         if prefix and re.fullmatch(r'[0-9a-fA-F]{16}_v[0-9]+',prefix[0]) and prefix[0].lower()!=title:raise ValueError('타이틀 폴더명과 app.xml Title ID/버전 불일치: '+prefix[0])
         title_names[prefix]=title;normalized_dirs.add((title,))
-    if len(base_ids)!=1:raise ValueError('본편 Wii U 타이틀이 정확히 하나 필요합니다.')
-    base_id=base_ids[0]
-    if any(x not in (base_id,'0005000e'+base_id[8:],'0005000c'+base_id[8:]) for x in identities):raise ValueError('본편과 Title ID/지역이 다른 업데이트 또는 DLC가 섞여 있습니다.')
+    if addon_role:
+        wua_validate_addon_titles(tuple(title_names.values()),addon_role)
+    else:
+        if len(base_ids)!=1:raise ValueError('본편 Wii U 타이틀이 정확히 하나 필요합니다.')
+        base_id=base_ids[0]
+        if any(x not in (base_id,'0005000e'+base_id[8:],'0005000c'+base_id[8:]) for x in identities):raise ValueError('본편과 Title ID/지역이 다른 업데이트 또는 DLC가 섞여 있습니다.')
     keys=set()
     for parts in [*dirs,*files]:
         if parts in prefixes and parts in dirs:continue
@@ -1289,7 +1306,7 @@ def wua_game_folder_plan(root):
         keys.add(key)
         if parts in dirs:normalized_dirs.add(new)
         else:normalized_files[new]=files[parts]
-    titles=wua_title_layout(normalized_dirs,normalized_files)
+    titles=wua_title_layout(normalized_dirs,normalized_files,require_base=not addon_role)
     for title in titles:
         if not any(p[0]==title and len(p)>2 and p[1] in ('content','aoc','code') for p in normalized_files if p[-1].lower() not in ('app.xml','cos.xml')):
             raise ValueError('Wii U 타이틀 실제 데이터 누락: '+title)
