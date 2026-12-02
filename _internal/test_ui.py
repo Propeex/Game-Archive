@@ -188,6 +188,16 @@ class UITests(unittest.TestCase):
         tabs=[split.widget(i).findChild(QTabWidget) for i in range(2)]
         self.assertIn('구동 관련 파일',[tabs[0].tabText(i) for i in range(tabs[0].count())])
         self.assertNotIn('구동 관련 파일',[tabs[1].tabText(i) for i in range(tabs[1].count())])
+        # Rebuilding the details must remove stale widgets immediately, even before DeferredDelete.
+        self.assertEqual(len(self.w.findChildren(QSplitter,'platformSplit')),1)
+        self.assertEqual(len(self.w.findChildren(QTabWidget)),2)
+        self.s.set_platforms(g,['WII']);self.w.refresh(g)
+        self.assertIsNone(self.w.findChild(QSplitter,'platformSplit'))
+        self.assertEqual(len(self.w.findChildren(QTabWidget)),1)
+        self.assertIn('WII',self.w.tree.currentItem().text(0))
+        self.assertNotIn('GC',self.w.tree.currentItem().text(0))
+        self.s.set_platforms(g,['GC','WII']);self.w.refresh(g)
+        self.assertEqual(self.w.findChild(QSplitter,'platformSplit').count(),2)
     def test_korean_update_tab_ui(self):
         from PySide6.QtWidgets import QTabWidget
         series=self.s.create('series','한글 업데이트 테스트');g=self.s.create('game','3DS 작품',series,2015,'3DS')
