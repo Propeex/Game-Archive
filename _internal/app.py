@@ -502,7 +502,7 @@ class Main(QMainWindow):
         if role=='original':
             region,memo=guess([Path(p).name for p in paths]);d,f=form_dialog(self,'원본 지역 및 버전');c=QComboBox();c.addItems(['선택','일본','북미','유럽','세계','한국']);c.setCurrentText(region or '선택');f.addRow('발매 지역',c);m=QLineEdit(memo);f.addRow('버전 메모',m)
             if self.store.get(id)['platform']=='WIIU' and any(Path(p).is_dir() for p in paths):
-                note=QLabel('복호화된 게임 폴더를 검증하고 WUA로 변환하여 등록합니다. 원본 폴더는 그대로 유지됩니다.');note.setWordWrap(True);f.addRow(note)
+                note=QLabel('복호화된 게임 폴더를 검증하고 WUA로 변환하여 등록합니다. 타이틀 루트의 설치 패키지(APP/H3/TMD/TIK/CERT) 잔여 파일은 압축에서만 제외합니다. 원본 폴더는 그대로 유지됩니다.');note.setWordWrap(True);f.addRow(note)
             if self.store.get(id)['platform']=='GC' and any(Path(p).suffix.lower() in GC_N64_SUFFIXES for p in paths):
                 note=QLabel('GC판에서 추출된 N64 ROM은 원래 데이터 그대로 보관합니다. GC 디스크 이미지가 아니며, 실제 GC판 출처는 직접 확인하세요.');note.setWordWrap(True);f.addRow(note)
             if d.exec()!=QDialog.DialogCode.Accepted:return

@@ -380,6 +380,48 @@ class Tests(unittest.TestCase):
         multi=self.base/'mixed';self.make_wua_decrypted_folder(multi/'base','0005000012345678',0);self.make_wua_decrypted_folder(multi/'foreign','0005000e87654321',32,'0005000087654321')
         with self.assertRaisesRegex(ValueError,'Title ID/지역'):self.s.import_bundle(g,'original',[multi],'일본')
         self.assertFalse(self.s.bundles(g));self.assertFalse(list(self.s.root.glob('GameArchiveWUAImport-*')))
+    def test_wua_folder_with_install_package_leftovers(self):
+        g=self.s.create('game','게임',self.series,2013,'WIIU')
+        source=self.make_wua_decrypted_folder(self.base/'mixed game','0005000012345678',0)
+        leftovers={'00000000.app':b'encrypted install data','00000001.H3':b'install hash','title.tmd':b'tmd','title.tik':b'ticket','title.cert':b'cert'}
+        for name,data in leftovers.items():(source/name).write_bytes(data)
+        # Same extension inside a game payload is real data and must survive.
+        (source/'content'/'00000000.app').write_bytes(b'internal game asset')
+        (source/'content'/'title.tik').write_bytes(b'internal asset')
+        before={p.relative_to(source).as_posix():digest(p) for p in source.rglob('*') if p.is_file()}
+        bid=self.s.import_bundle(g,'original',[source],'일본')
+        b=self.s.bundles(g,'original')[0];self.assertEqual(b['id'],bid)
+        result=wua_read_content(self.s.bundle_files(b)[0])
+        title='0005000012345678_v0'
+        self.assertEqual({p[1:]:h for p,h in result['manifest'].items()},{tuple(Path(p).parts):h for p,h in before.items() if p not in leftovers})
+        self.assertEqual(before,{p.relative_to(source).as_posix():digest(p) for p in source.rglob('*') if p.is_file()})
+        (source/'unknown.app').write_bytes(b'not a known install package name')
+        with self.assertRaisesRegex(ValueError,'예상하지 않은'):self.s.import_bundle(g,'korean',[source])
+        (source/'unknown.app').unlink()
+        (source/'code'/'game.rpx').unlink()
+        with self.assertRaisesRegex(ValueError,'RPX'):self.s.import_bundle(g,'korean',[source])
+        self.assertFalse(self.s.bundles(g,'korean'))
+    def test_wua_addon_with_install_package_leftovers(self):
+        g=self.s.create('game','게임',self.series,2013,'WIIU')
+        root=self.base/'group'
+        source=self.make_wua_decrypted_folder(root/'base','0005000012345678',0)
+        update=self.make_wua_decrypted_folder(root/'update','0005000e12345678',32,'0005000012345678')
+        for d in (source,update):
+            (d/'00000000.app').write_bytes(b'encrypted')
+            (d/'title.tmd').write_bytes(b'metadata')
+        bid=self.s.import_bundle(g,'original',[root],'일본')
+        b=self.s.bundles(g,'original')[0];self.assertEqual(b['id'],bid)
+        self.assertEqual(self.s.applied_flags(b),(True,False))
+        result=wua_read_content(self.s.bundle_files(b)[0])
+        self.assertFalse(any(len(p)==2 and wua_install_sidecar(p[-1]) for p in result['manifest']))
+        uid=self.s.import_bundle(g,'update',[update]);u=self.s.bundles(g,'update')[0]
+        self.assertEqual(u['id'],uid)
+        self.assertFalse(any(wua_install_sidecar(p.name) for p in self.s.bundle_files(u)))
+        self.assertTrue((update/'00000000.app').exists())
+        (root/'00000000.app').write_bytes(b'unassociated root package')
+        with self.assertRaisesRegex(ValueError,'외부의 파일'):self.s.import_bundle(g,'korean',[root])
+        (update/'code'/'app.xml').unlink()
+        with self.assertRaises(ValueError):self.s.import_bundle(g,'update',[update])
     def test_hierarchy(self):
         v=self.s.create('version','리메이크',self.game,2010,'NDS');self.s.update(v,recommended=1);self.s.update(self.game,recommended=1);self.assertFalse(self.s.get(v)['recommended']);sub=self.s.create('subseries','하위',self.series);self.s.move(self.game,sub);self.assertTrue(self.s.path(v).exists());self.assertEqual(self.s.get(self.game)['parent'],sub)
         with self.assertRaises(ValueError):self.s.move(sub,sub)

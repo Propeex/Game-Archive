@@ -1237,10 +1237,17 @@ def wua_title_metadata(meta,app=None):
         raise ValueError('Wii U app.xml과 meta.xml의 타이틀 ID 불일치')
     return actual
 
+def wua_install_sidecar(name):
+    # Only WUP/NUS package files adjacent to a validated decrypted title.
+    # Never filter by extension inside code/content/meta/aoc.
+    name=name.lower()
+    return bool(re.fullmatch(r'[0-9a-f]{8}\.(?:app|h3)',name) or name in ('title.tmd','title.tik','title.cert'))
+
 def wua_game_folder_plan(root):
     # Accept one decrypted title directory, or a directory containing
     # complete independent title directories (base + matching add-ons).
-    # Do not silently discard files outside a title.
+    # Recognize installation-package leftovers beside validated titles only.
+    # Other unrelated files are still errors; nothing is deleted from source.
     dirs,files,total,_=wua_folder_plan(root,validate_layout=False)
     metas=[p for p in files if len(p) in (2,3) and tuple(x.lower() for x in p[-2:])==('meta','meta.xml')]
     if not metas:raise ValueError('Wii U 복호화 폴더에 meta/meta.xml이 없습니다. APP/H3 암호화 패키지는 먼저 복호화하세요.')
@@ -1269,6 +1276,8 @@ def wua_game_folder_plan(root):
         prefix=() if () in prefixes else parts[:1]
         if prefix not in title_names:raise ValueError('타이틀 폴더 외부의 파일 또는 폴더: '+repr('/'.join(parts)))
         rel=parts[len(prefix):]
+        if parts in files and len(rel)==1 and wua_install_sidecar(rel[0]):
+            continue
         if not rel or rel[0].lower() not in ('code','content','meta','aoc'):raise ValueError('Wii U 타이틀에 예상하지 않은 파일/폴더: '+repr('/'.join(parts)))
         if parts in files and len(rel)==1:raise ValueError('Wii U 타이틀 구성 폴더 대신 파일이 있습니다.')
         new=(title_names[prefix],rel[0].lower(),*rel[1:])
@@ -1287,7 +1296,7 @@ def wua_game_folder_plan(root):
         if title.startswith('00050000'):
             executables=[v[0] for p,v in normalized_files.items() if len(p)==3 and p[:2]==(title,'code') and p[-1].lower().endswith('.rpx')]
             if not any(wua_rpx_header(p) for p in executables):raise ValueError('Wii U 본편 RPX 실행 파일 헤더 오류: '+title)
-    return normalized_dirs,normalized_files,total,titles
+    return normalized_dirs,normalized_files,sum(size for _,size in normalized_files.values()),titles
 
 def wua_rpx_header(path):
     with Path(path).open('rb') as stream:
@@ -1301,14 +1310,16 @@ def wua_addon_plan(plan,role):
     if len(apps)>1:raise ValueError('Wii U app.xml 중복')
     title=wua_title_metadata(plan[meta[0]],apps[0] if apps else None)
     wua_validate_addon_titles((title,),role)
-    result={}
+    result={};sidecars=[]
     for key,path in plan.items():
         if key.parts[:len(prefix)]!=prefix:raise ValueError('타이틀 폴더 밖의 파일이 섞여 있습니다.')
         parts=key.parts[len(prefix):]
+        if len(parts)==1 and wua_install_sidecar(parts[0]):
+            sidecars.append(key);continue
         if not parts or parts[0].lower() not in ('code','content','meta','aoc'):raise ValueError('복호화된 타이틀에 예상하지 않은 파일이 있습니다: '+str(key))
-        if path.suffix.lower() in ('.app','.h3') and len(parts)==1:raise ValueError('암호화 패키지는 먼저 복호화하세요.')
         result[Path(title).joinpath(*parts)]=path
-    if not any(k.parts[1].lower() in ('content','code','aoc') for k in result):raise ValueError('업데이트/DLC 실제 데이터가 없습니다.')
+    if not any(k.parts[1].lower() in ('content','code','aoc') and k.name.lower() not in ('app.xml','cos.xml') for k in result):raise ValueError('업데이트/DLC 실제 데이터가 없습니다. APP/H3만 있는 경우 먼저 복호화하세요.')
+    if sidecars and not apps:raise ValueError('설치 패키지와 섞인 업데이트/DLC는 복호화된 code/app.xml로 타이틀 ID를 확인해야 합니다.')
     return result,(title,)
 
 def wua_merge(sources,work,out,progress=None):
