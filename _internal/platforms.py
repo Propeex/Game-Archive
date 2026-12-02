@@ -382,3 +382,20 @@ def search(code):
     code=canonical_platform(code)
     p=PLATFORMS.get(code,{})
     return ' '.join((code,p.get('ko',''),p.get('alias',''))).casefold()
+
+
+# Hardware generation order; non-console systems are grouped by approximate era.
+GENERATION_GROUPS=(
+    'CHAF A2600 ODYSSEY2 VC4000 PET APPLE2 GW',
+    'INTV A8 TI99 ZX81 VIC20 BBC C64 ZX A5200 CV VECTREX FM7 PC88 PC98 DOS',
+    'SG1000 NES FDS MSX SMS MSX2 AMSTRAD EPOCH A7800 AST AMIGA C128 X68K',
+    'PCE MD PCECD GB LYNX SGX GG SNES NG SCD PCE-LT SUPERVISION MEGADUCK CDI CPS1 FMT',
+    '3DO JAG PICO CD32 32X SS PS1 PCFX NGCD JAGCD VB N64 64DD CPS2 CPS3',
+    'GBC NGP DC WS NGPC NAOMI WSC POKEMINI PS2 GBA GC XBOX GP32 ATOMIS N-GAGE',
+    'NDS PSP X360 GP2X WII PS3 DSI WIIWARE DSIWARE IOS ANDROID',
+    '3DS PSV WIIU PS4 XBONE OUYA ARDUBOY',
+    'NS XSX PS5 PLAYDATE NS2',
+)
+_PLATFORM_ORDER={code:(generation,index) for generation,group in enumerate(GENERATION_GROUPS) for index,code in enumerate(group.split())}
+def sort_platforms(codes):
+    return sorted(set(canonical_platform(c) for c in codes),key=lambda c:(_PLATFORM_ORDER.get(c,(99,0)),c))

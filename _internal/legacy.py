@@ -5,6 +5,7 @@ import os, re, sqlite3, shutil, uuid, csv, codecs
 KINDS={'series':'시리즈','subseries':'세부 시리즈','game':'게임','version':'세부 버전'}
 ROLES={'original':'원본','korean':'한글판','patch':'한글패치','aux':'구동 관련 파일','update':'업데이트','korean_update':'한글 업데이트','dlc':'DLC'}
 GAME_KINDS=('game','version')
+FILE_KINDS=(*GAME_KINDS,'edition')
 ROLE_DIRS={'original':'01_원본','korean':'02_한글판','patch':'03_한글패치','aux':'04_구동관련','update':'05_업데이트','korean_update':'07_한글업데이트','dlc':'06_DLC'}
 
 def slug(name):
@@ -113,18 +114,18 @@ class Archive:
     def path(self,id):
         row=self.get(id); return (self.path(row['parent']) if row['parent'] else self.library)/row['folder']
     def role_path(self,id,role):
-        if role not in ROLES or self.get(id)['kind'] not in GAME_KINDS: raise ValueError('잘못된 파일 유형입니다.')
+        if role not in ROLES or self.get(id)['kind'] not in FILE_KINDS: raise ValueError('잘못된 파일 유형입니다.')
         return self.path(id)/ROLE_DIRS[role]
     def create(self,kind,name,parent=None,year=None,platform=''):
         name=name.strip(); pk=self.get(parent)['kind'] if parent else None
-        allowed={None:['series'],'series':['subseries','game'],'subseries':['subseries','game'],'game':['version'],'version':[]}
+        allowed={None:['series'],'series':['subseries','game'],'subseries':['subseries','game'],'game':['version','edition'],'version':['edition'],'edition':[]}
         if kind not in allowed[pk] or not name: raise ValueError('항목 종류 또는 이름이 올바르지 않습니다.')
-        if kind in GAME_KINDS and (not year or not platform.strip()): raise ValueError('발매년도와 기종을 입력하세요.')
+        if kind in FILE_KINDS and (not year or not platform.strip()): raise ValueError('발매년도와 기종을 입력하세요.')
         id=uuid.uuid4().hex; folder=f'{slug(name)} [{id[:8]}]'; p=(self.path(parent) if parent else self.library)/folder
         if not inside(p,self.library): raise ValueError('잘못된 경로입니다.')
         p.mkdir(parents=True,exist_ok=False)
         try:
-            if kind in GAME_KINDS:
+            if kind in FILE_KINDS:
                 for d in ROLE_DIRS.values(): (p/d).mkdir()
             with self.db: self.db.execute('INSERT INTO nodes(id,parent,kind,name,folder,year,platform) VALUES(?,?,?,?,?,?,?)',(id,parent,kind,name,folder,year,platform.strip()))
         except Exception: shutil.rmtree(p); raise
@@ -135,7 +136,7 @@ class Archive:
         name=values.get('name',row['name']).strip()
         if not name: raise ValueError('이름을 입력하세요.')
         values['name']=name
-        if row['kind'] in GAME_KINDS and (not values.get('year',row['year']) or not values.get('platform',row['platform']).strip()): raise ValueError('발매년도와 기종을 입력하세요.')
+        if row['kind'] in FILE_KINDS and (not values.get('year',row['year']) or not values.get('platform',row['platform']).strip()): raise ValueError('발매년도와 기종을 입력하세요.')
         old=self.path(id); new=old.with_name(f'{slug(name)} [{id[:8]}]')
         renamed=False
         try:

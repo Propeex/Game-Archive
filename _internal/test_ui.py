@@ -160,6 +160,8 @@ class UITests(unittest.TestCase):
     def test_automatic_recommendation_ui(self):
         series=self.s.create('series','자동 추천 테스트');g=self.s.create('game','단독 작품',series,1990,'NES')
         self.w.refresh(g);self.app.processEvents()
+        self.assertNotIn('★',self.w.tree.currentItem().text(0))
+        self.s.update(g,rom_required=False);self.w.refresh(g);self.app.processEvents()
         self.assertIn('★',self.w.tree.currentItem().text(0))
         self.assertTrue(any(x.text()=='★ 자동 추천' and x.isVisibleTo(self.w) for x in self.w.findChildren(QLabel)))
         self.assertFalse(any('추천 버전' in x.text() and x.isVisibleTo(self.w) for x in self.w.findChildren(QPushButton)))
@@ -167,6 +169,25 @@ class UITests(unittest.TestCase):
         self.assertNotIn('★',self.w.tree.currentItem().text(0))
         self.assertTrue(any('추천 버전' in x.text() and x.isVisibleTo(self.w) for x in self.w.findChildren(QPushButton)))
         self.s.delete(v);self.w.refresh(g);self.assertIn('★',self.w.tree.currentItem().text(0))
+    def test_multiplatform_editor_and_split(self):
+        from PySide6.QtWidgets import QSplitter,QTabWidget
+        series=self.s.create('series','동시 출시')
+        g=self.s.create('game','게임',series,2006,'WII')
+        editor=Editor(self.w,'game',self.s.get(g));editor.add_platform_item('GC')
+        self.assertEqual(editor.values()['platforms'],['GC','WII'])
+        self.s.update_work(g,**editor.values())
+        self.w.refresh(g);self.app.processEvents()
+        self.assertIn('GC WII',self.w.tree.currentItem().text(0))
+        split=self.w.findChild(QSplitter,'platformSplit')
+        self.assertIsNotNone(split);self.assertEqual(split.count(),2)
+        self.assertEqual([split.widget(i).findChild(QLabel,'platformHeading').text().split()[0] for i in range(2)],['GC','WII'])
+        tabs=[split.widget(i).findChild(QTabWidget) for i in range(2)]
+        self.assertNotEqual(tabs[0].property('slotId'),tabs[1].property('slotId'))
+        self.s.add_tab(tabs[0].property('slotId'),'aux');self.w.refresh(g)
+        split=self.w.findChild(QSplitter,'platformSplit')
+        tabs=[split.widget(i).findChild(QTabWidget) for i in range(2)]
+        self.assertIn('구동 관련 파일',[tabs[0].tabText(i) for i in range(tabs[0].count())])
+        self.assertNotIn('구동 관련 파일',[tabs[1].tabText(i) for i in range(tabs[1].count())])
     def test_korean_update_tab_ui(self):
         from PySide6.QtWidgets import QTabWidget
         series=self.s.create('series','한글 업데이트 테스트');g=self.s.create('game','3DS 작품',series,2015,'3DS')

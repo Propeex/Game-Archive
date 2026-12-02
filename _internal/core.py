@@ -1,5 +1,5 @@
 from legacy import *
-from platforms import PLATFORMS, BIOS, OPTIONAL, ALL_REQUIRED, BIOS_ZIP, bios_supported, canonical_platform
+from platforms import PLATFORMS, BIOS, OPTIONAL, ALL_REQUIRED, BIOS_ZIP, bios_supported, canonical_platform, sort_platforms
 import hashlib, datetime, tempfile, subprocess, json, time, shlex
 from contextlib import closing, contextmanager
 import zlib, base64, io, zipfile, urllib.request
@@ -79,12 +79,13 @@ class Store(Archive):
         cols={x[1] for x in self.db.execute('PRAGMA table_info(nodes)')}
         rec_cols=self.db.execute('PRAGMA table_info(recommendations)').fetchall()
         old_rec=bool(rec_cols) and sum(bool(x[5]) for x in rec_cols)==1
-        legacy_switch=bool(self.db.execute("SELECT 1 FROM nodes WHERE kind IN ('game','version') AND UPPER(TRIM(platform)) IN ('NSW','NSW2') LIMIT 1").fetchone())
-        needs_upgrade=not {'month','day','date_precision','rom_required'}<=cols or old_rec or legacy_switch
+        legacy_switch=bool(self.db.execute("SELECT 1 FROM nodes WHERE kind IN ('game','version','edition') AND UPPER(TRIM(platform)) IN ('NSW','NSW2') LIMIT 1").fetchone())
+        needs_upgrade=not {'month','day','date_precision','rom_required','platform_active'}<=cols or old_rec or legacy_switch
         if needs_upgrade and self.db.execute('SELECT 1 FROM nodes LIMIT 1').fetchone():self.backup()
         with self.db:
+            if 'platform_active' not in cols:self.db.execute('ALTER TABLE nodes ADD COLUMN platform_active INTEGER NOT NULL DEFAULT 1')
             if legacy_switch:
-                self.db.execute("UPDATE nodes SET platform=CASE UPPER(TRIM(platform)) WHEN 'NSW' THEN 'NS' WHEN 'NSW2' THEN 'NS2' END WHERE kind IN ('game','version') AND UPPER(TRIM(platform)) IN ('NSW','NSW2')")
+                self.db.execute("UPDATE nodes SET platform=CASE UPPER(TRIM(platform)) WHEN 'NSW' THEN 'NS' WHEN 'NSW2' THEN 'NS2' END WHERE kind IN ('game','version','edition') AND UPPER(TRIM(platform)) IN ('NSW','NSW2')")
             if 'rom_required' not in cols:
                 self.db.execute('ALTER TABLE nodes ADD COLUMN rom_required INTEGER NOT NULL DEFAULT 1')
                 self.db.execute("UPDATE nodes SET rom_required=0 WHERE platform='PC'")
@@ -106,7 +107,58 @@ class Store(Archive):
             self.db.execute('CREATE TABLE IF NOT EXISTS archive_only(bundle TEXT PRIMARY KEY REFERENCES bundles(id) ON DELETE CASCADE)')
             self.db.execute('CREATE TABLE IF NOT EXISTS applied_updates(bundle TEXT PRIMARY KEY REFERENCES bundles(id) ON DELETE CASCADE, title TEXT NOT NULL, version INTEGER NOT NULL)')
     def children(self,parent=None):
-        return self.db.execute("SELECT * FROM nodes WHERE parent IS ? ORDER BY CASE WHEN kind IN ('series','subseries') THEN 0 ELSE 1 END,COALESCE(year,0),month,day,name COLLATE NOCASE",(parent,)).fetchall()
+        return self.db.execute("SELECT * FROM nodes WHERE parent IS ? AND kind<>'edition' ORDER BY CASE WHEN kind IN ('series','subseries') THEN 0 ELSE 1 END,COALESCE(year,0),month,day,name COLLATE NOCASE",(parent,)).fetchall()
+    def owner(self,id):
+        row=self.get(id)
+        return row['parent'] if row['kind']=='edition' else id
+    def platform_rows(self,id,active=True):
+        row=self.get(self.owner(id))
+        if row['kind'] not in GAME_KINDS:return []
+        rows=[row,*self.db.execute("SELECT * FROM nodes WHERE parent=? AND kind='edition'",(row['id'],)).fetchall()]
+        if active:rows=[r for r in rows if r['platform_active']]
+        order=sort_platforms(r['platform'] for r in rows)
+        return sorted(rows,key=lambda r:order.index(r['platform']))
+    def platform_codes(self,id):
+        return [r['platform'] for r in self.platform_rows(id)]
+    def platform_text(self,id):
+        return ' '.join(self.platform_codes(id))
+    def any_rom_required(self,id):
+        return any(r['rom_required'] for r in self.platform_rows(id))
+    def validate_platforms(self,id,codes):
+        codes=sort_platforms(codes)
+        if not codes or any(c not in PLATFORMS for c in codes):raise ValueError('기종을 하나 이상 선택하세요.')
+        for r in self.platform_rows(id):
+            if r['platform'] in codes:continue
+            if self.bundles(r['id']) or self.bundles(r['id'],deleted=1) or any(
+                any(p.iterdir()) if p.is_dir() and not p.is_symlink() else os.path.lexists(p)
+                for p in (self.role_path(r['id'],role) for role in ROLES)):
+                raise ValueError(r['platform']+'에 등록 또는 휴지통 파일이 있습니다. 파일을 먼저 정리하세요.')
+        return codes
+    def set_platforms(self,id,codes):
+        if self.get(id)['kind'] not in GAME_KINDS:raise ValueError('게임 작품만 기종을 지정할 수 있습니다.')
+        codes=self.validate_platforms(id,codes)
+        existing={r['platform']:r for r in self.platform_rows(id,False)}
+        if set(codes)==set(self.platform_codes(id)):return
+        self.backup()
+        owner=self.get(id)
+        for code in codes:
+            if code in existing:continue
+            slot=super().create('edition',owner['name'],id,owner['year'],code)
+            with self.db:self.db.execute('UPDATE nodes SET platform_active=0,month=?,day=?,date_precision=?,rom_required=? WHERE id=?',(owner['month'],owner['day'],owner['date_precision'],int(code!='PC'),slot))
+        with self.db:
+            for r in self.platform_rows(id,False):
+                self.db.execute('UPDATE nodes SET platform_active=? WHERE id=?',(int(r['platform'] in codes),r['id']))
+    def update_work(self,id,**values):
+        codes=values.pop('platforms',None)
+        if codes is None:return self.update(id,**values)
+        selected=canonical_platform(values.pop('platform'))
+        required=values.pop('rom_required',True)
+        codes=self.validate_platforms(id,codes)
+        if selected not in codes:raise ValueError('선택 기종이 올바르지 않습니다.')
+        self.set_platforms(id,codes)
+        self.update(id,**values)
+        slot=next(r for r in self.platform_rows(id) if r['platform']==selected)
+        self.update(slot['id'],rom_required=required)
     def bases(self,id):
         return self.db.execute('SELECT n.* FROM related r JOIN nodes n ON n.id=r.base WHERE r.version=? ORDER BY n.name',(id,)).fetchall()
     def family(self,base):
@@ -156,7 +208,7 @@ class Store(Archive):
             self.db.execute('DELETE FROM related WHERE base=? AND version=?',(base,version))
             self.db.execute('DELETE FROM recommendations WHERE base=? AND version=?',(base,version))
     def automatic_recommendation(self,base):
-        return bool(self.db.execute("SELECT 1 FROM nodes n WHERE n.id=? AND n.kind='game' AND NOT EXISTS (SELECT 1 FROM related r WHERE r.base=n.id)",(base,)).fetchone())
+        return bool(self.db.execute("SELECT 1 FROM nodes n WHERE n.id=? AND n.kind='game' AND NOT EXISTS (SELECT 1 FROM related r WHERE r.base=n.id)",(base,)).fetchone()) and self.collect(base)==2
     def recommendations(self,base):
         # Derive automatic recommendations; never persist them as manual choices.
         if self.automatic_recommendation(base):return {base}
@@ -171,7 +223,8 @@ class Store(Archive):
             self.db.execute('DELETE FROM recommendations WHERE base=?',(base,))
             self.db.executemany('INSERT INTO recommendations VALUES(?,?)',[(base,v) for v in sorted(versions)])
     def recommend(self,base,version):
-        self.set_recommendations(base,self.recommendations(base)|{version})
+        manual={r[0] for r in self.db.execute('SELECT version FROM recommendations WHERE base=?',(base,))}
+        self.set_recommendations(base,manual|{version})
     def is_recommended(self,id):
         return self.automatic_recommendation(id) or bool(self.db.execute('SELECT 1 FROM recommendations WHERE version=?',(id,)).fetchone())
     def delete(self,id):
@@ -216,18 +269,23 @@ class Store(Archive):
     def update(self,id,**values):
         if 'platform' in values:values['platform']=canonical_platform(values['platform'])
         old=self.get(id); precision=values.pop('date_precision',3 if 'day' in values else 2 if 'month' in values else old['date_precision']); month=values.pop('month',old['month']); day=values.pop('day',old['day']); rec=values.pop('recommended',None); required=bool(values.pop('rom_required',old['rom_required'])) and values.get('platform',old['platform'])!='PC'
-        if old['kind'] in GAME_KINDS:datetime.date(values.get('year',old['year']),month,day)
+        if old['kind'] in FILE_KINDS:datetime.date(values.get('year',old['year']),month,day)
         super().update(id,**values)
         with self.db:self.db.execute('UPDATE nodes SET month=?,day=?,date_precision=?,rom_required=? WHERE id=?',(month,day,precision,int(required),id))
         row=self.get(id)
         if rec and row['kind'] in GAME_KINDS:self.recommend(row['parent'] if row['kind']=='version' else id,id)
-        if row['kind'] in GAME_KINDS and any(old[k]!=row[k] for k in ('year','month','day')):
+        if row['kind'] in FILE_KINDS and any(old[k]!=row[k] for k in ('year','month','day')):
             for b in self.bundles(id):
                 for p in self.bundle_files(b): stamp(p,row['year'],row['month'],row['day'])
         # Rename only managed, canonical flat files; retain special layouts and arbitrary names.
-        if row['kind'] in GAME_KINDS and old['name']!=row['name']:
+        if row['kind'] in FILE_KINDS and old['name']!=row['name']:
             for b in self.bundles(id):
                 self.rename_bundle(b,old['name'],row['name'])
+        if row['kind'] in GAME_KINDS:
+            shared={k:row[k] for k in ('name','year','month','day','date_precision')}
+            for edition in self.platform_rows(id,False):
+                if edition['id']!=id and any(edition[k]!=v for k,v in shared.items()):
+                    self.update(edition['id'],**shared)
     def rename_bundle(self,b,old,new):
         if self.get(b['node'])['platform']=='3DS' and b['role']=='patch' and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.rar','.7z') for p in self.bundle_files(b)):return
         root=self.bundle_root(b); files=self.bundle_files(b); manifest=json.loads(b['manifest'])
@@ -412,6 +470,9 @@ class Store(Archive):
         result['patch_ready']=result['original'] and bool(self.active_patches(id))
         return result
     def collect(self,id):
+        states=[self.collect_slot(r['id']) for r in self.platform_rows(id)] if self.get(id)['kind'] in GAME_KINDS else [self.collect_slot(id)]
+        return 2 if states and all(s==2 for s in states) else 1 if any(s>0 for s in states) else 0
+    def collect_slot(self,id):
         r=self.get(id); s=self.state(id); existing=bool(any(self.bundle_files(b) for b in self.bundles(id)))
         roles=self.roles(id)
         optional_complete=all((s['fan'] if role=='korean' else s[role]) for role in roles if role in ('korean','patch','aux','update','korean_update','dlc'))
@@ -422,6 +483,7 @@ class Store(Archive):
         progress=getattr(self,'progress',None)
         report_progress(progress,'파일 확인 중')
         row=self.get(id); code=row['platform']; pinfo=PLATFORMS.get(code,{}); plan,warnings=import_plan(paths)
+        if not row['platform_active']:raise ValueError('선택 해제된 기종입니다.')
         if code=='3DS' and role=='patch' and len(paths)==1:
             source=Path(paths[0])
             if source.is_dir() and source.name.casefold() in ('romfs','extractedromfs','exefs','extractedexefs'):
