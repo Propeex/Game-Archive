@@ -59,7 +59,7 @@ class Tests(unittest.TestCase):
         self.s.import_bundle(v,'original',[self.src],'일본');self.assertEqual(len(self.s.bundles(v)),1)
         self.s.delete(self.game);self.assertEqual(self.s.get(v)['parent'],other);self.assertEqual(self.s.status(self.s.bundles(v)[0],True),2);self.assertEqual(len(self.s.bases(v)),1)
     def test_unlink_shared(self):
-        other=self.s.create('game','작품 2',self.series,2005,'GBA');v=self.s.create('version','합본',self.game,2010,'GBA');self.s.link(other,v);self.s.recommend(self.game,v);self.s.unlink(self.game,v);self.assertIsNone(self.s.recommended(self.game));self.assertEqual(self.s.get(v)['parent'],other);self.assertTrue(self.s.path(v).is_dir())
+        other=self.s.create('game','작품 2',self.series,2005,'GBA');v=self.s.create('version','합본',self.game,2010,'GBA');self.s.link(other,v);self.s.recommend(self.game,v);self.s.unlink(self.game,v);self.assertEqual(self.s.recommended(self.game),self.game);self.assertEqual(self.s.get(v)['parent'],other);self.assertTrue(self.s.path(v).is_dir())
         with self.assertRaises(ValueError):self.s.unlink(other,v)
         self.s.delete(v);self.assertEqual(len(self.s.family(other)),1)
     def test_full_date(self):
@@ -472,6 +472,25 @@ class Tests(unittest.TestCase):
         self.assertEqual(digest(p,progress=lambda *args:events.append(args)),hashlib.sha256(p.read_bytes()).hexdigest())
         self.assertEqual(events[0][1:],(0,p.stat().st_size));self.assertEqual(events[-1][1:],(p.stat().st_size,p.stat().st_size))
         self.assertTrue(all(a[1]<=b[1] for a,b in zip(events,events[1:])))
+    def test_korean_update_tab(self):
+        from unittest.mock import patch
+        g=self.s.create('game','3DS 테스트',self.series,2015,'3DS')
+        self.s.add_tab(g,'korean_update');self.assertIn('korean_update',self.s.roles(g))
+        self.assertFalse(self.s.state(g)['korean_update'])
+        self.s.remove_tab(g,'korean_update');self.assertNotIn('korean_update',self.s.roles(g))
+        p=self.base/'translated.cia';p.write_bytes(b'translated update')
+        with patch('core.ctr_update_metadata',return_value=(0x0004000e01234500,16,'plain')) as validate:
+            self.s.import_bundle(g,'korean_update',[p]);validate.assert_called_once_with(p)
+        b=self.s.bundles(g,'korean_update')[0]
+        self.assertEqual(self.s.bundle_files(b)[0].name,'3DS 테스트 한글 업데이트.cia')
+        self.assertTrue(self.s.state(g)['korean_update']);self.assertFalse(self.s.state(g)['fan'])
+        self.assertFalse(self.s.bundles(g,'update'))
+        with self.assertRaises(ValueError):self.s.remove_tab(g,'korean_update')
+        with self.assertRaises(ValueError):self.s.add_tab(self.game,'korean_update')
+        with self.assertRaises(ValueError):self.s.import_bundle(g,'korean_update',[self.src])
+        self.s.trash(b);self.s.untrash(self.s.bundles(g,'korean_update',deleted=1)[0])
+        self.assertTrue(self.s.state(g)['korean_update'])
+        self.assertEqual(p.read_bytes(),b'translated update')
     def test_update_role_and_priority(self):
         from unittest.mock import patch
         g=self.s.create('game','3DS 테스트',self.series,2015,'3DS')

@@ -323,7 +323,7 @@ class Store(Archive):
             if new.exists():new.rename(old)
             raise
     def add_tab(self,id,role):
-        if role in ('update','dlc') and self.get(id)['platform']!='3DS':raise ValueError('3DS 전용 탭입니다.')
+        if role in ('update','korean_update','dlc') and self.get(id)['platform']!='3DS':raise ValueError('3DS 전용 탭입니다.')
         if role not in ROLES: raise ValueError('잘못된 탭')
         with self.db:self.db.execute('INSERT OR IGNORE INTO tabs VALUES(?,?)',(id,role))
     def roles(self,id):
@@ -332,7 +332,7 @@ class Store(Archive):
         roles.update(b['role'] for b in self.bundles(id))
         return [r for r in ROLES if r in roles and (r!='original' or row['rom_required'] or self.bundles(id,r))]
     def remove_tab(self,id,role):
-        if role not in ('korean','patch','aux','update','dlc'):raise ValueError('기본 탭은 제거할 수 없습니다.')
+        if role not in ('korean','patch','aux','update','korean_update','dlc'):raise ValueError('기본 탭은 제거할 수 없습니다.')
         if self.bundles(id,role):raise ValueError('탭 안의 파일을 먼저 휴지통으로 이동하세요.')
         with self.db:self.db.execute('DELETE FROM tabs WHERE node=? AND role=?',(id,role))
     def localization(self,id):
@@ -388,7 +388,7 @@ class Store(Archive):
     def collect(self,id):
         r=self.get(id); s=self.state(id); existing=bool(any(self.bundle_files(b) for b in self.bundles(id)))
         roles=self.roles(id)
-        optional_complete=all((s['fan'] if role=='korean' else s[role]) for role in roles if role in ('korean','patch','aux','update','dlc'))
+        optional_complete=all((s['fan'] if role=='korean' else s[role]) for role in roles if role in ('korean','patch','aux','update','korean_update','dlc'))
         localized_complete='patch' not in roles or s['fan'] or s['archive_only']
         if 'update' in roles:optional_complete=optional_complete and any(self.is_updated(b) and self.status(b)==2 for b in self.bundles(id,'original'))
         return 2 if (not r['rom_required'] or s['playable']) and optional_complete and localized_complete else 1 if existing else 0
@@ -404,7 +404,7 @@ class Store(Archive):
         if role=='dlc':
             if code!='3DS' or len(plan)!=1 or next(iter(plan.values())).suffix.lower()!='.cia':raise ValueError('3DS DLC CIA 한 개를 등록하세요.')
             ctr_cia_metadata(next(iter(plan.values())),dlc=True)
-        if role=='update':
+        if role in ('update','korean_update'):
             if code!='3DS' or len(plan)!=1 or next(iter(plan.values())).suffix.lower()!='.cia':raise ValueError('3DS 업데이트 CIA 한 개를 등록하세요.')
             ctr_update_metadata(next(iter(plan.values())))
         if applied_update is not None and (code!='3DS' or role!='original' or len(plan)!=1):raise ValueError('잘못된 업데이트 적용판')

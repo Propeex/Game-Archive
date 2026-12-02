@@ -313,7 +313,7 @@ class Main(QMainWindow):
             bundles=self.store.bundles(id,role);page=DropArea(lambda paths,role=role:self.import_files(id,role,paths),empty=not bundles);pl=page.layout_;pl.setAlignment(Qt.AlignmentFlag.AlignTop);tabs.addTab(page,ROLES[role]);
             for b in bundles:
                 box=QFrame();box.setObjectName('filecard');line=QHBoxLayout(box);files=self.store.bundle_files(b);root=self.store.bundle_root(b);manifest=json.loads(b['manifest']);name=next(iter(manifest),r['name']) if len(manifest)==1 else canonical_name(r['name'],role,b['region']);name+=f'  ·  {len(files)}개 파일' if len(manifest)>1 else '';meta=' · '.join(x for x in (b['memo'],'보관용' if role=='patch' and self.store.is_archive_only(b) else '') if x);text='⠿  '+name+ ('\n'+meta if meta else '');line.addWidget(DragText(text,[root] if any(p.parent!=root for p in files) else files),1)
-                if role in ('original','aux','update','dlc'):
+                if role in ('original','aux','update','korean_update','dlc'):
                     edit=button('✎',lambda checked=False,b=b:self.memo(b));edit.setToolTip('버전/파일 메모 수정');line.addWidget(edit)
                 if role=='patch':
                     archive=button('▣',lambda checked=False,b=b:self.act(lambda:self.store.set_archive_only(b,not self.store.is_archive_only(b))))
@@ -327,17 +327,17 @@ class Main(QMainWindow):
         def tab_changed(i):
             role=roles[i] if 0<=i<len(roles) else None
             if role:self.tab=role
-            remove_tab.setEnabled(role in ('patch','korean','aux','update','dlc'))
+            remove_tab.setEnabled(role in ('patch','korean','aux','update','korean_update','dlc'))
         tabs.setCurrentIndex(roles.index(self.tab) if self.tab in roles else 0);tabs.currentChanged.connect(tab_changed);tab_changed(tabs.currentIndex())
         if code=='3DS' and self.store.patch_sources(id,False) and any(self.store.status(b)==2 for b in self.store.bundles(id,'update')):self.body.addWidget(button('업데이트 적용판 생성',lambda:self.apply_update_rom(id)))
         if self.store.state(id)['patch_ready'] or (code=='3DS' and not self.store.state(id)['archive_only'] and any(p.suffix.lower()=='.cia' for b in self.store.patch_sources(id) for p in self.store.bundle_files(b))):self.body.addWidget(button('한글판 생성',lambda:self.patch(id)))
     def add_tab(self,id):
-        r=self.store.get(id);available=[v for k,v in ROLES.items() if k!='original' and k not in self.store.roles(id) and (r['rom_required'] or k=='aux') and (k not in ('update','dlc') or r['platform']=='3DS')]
+        r=self.store.get(id);available=[v for k,v in ROLES.items() if k!='original' and k not in self.store.roles(id) and (r['rom_required'] or k=='aux') and (k not in ('update','korean_update','dlc') or r['platform']=='3DS')]
         if not available:return
         v=pick(self,'탭 추가','추가할 보관함',available)
         if v:self.tab=next(k for k,x in ROLES.items() if x==v);self.act(lambda:self.store.add_tab(id,self.tab))
     def remove_tab(self,id,role):
-        if role not in ('patch','korean','aux','update','dlc'):return
+        if role not in ('patch','korean','aux','update','korean_update','dlc'):return
         if self.store.bundles(id,role):
             return QMessageBox.information(self,'탭 제거','파일을 먼저 휴지통으로 이동한 뒤 탭을 제거하세요. 파일은 자동 삭제하지 않습니다.')
         self.tab='original';self.act(lambda:self.store.remove_tab(id,role))

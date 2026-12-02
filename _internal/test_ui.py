@@ -142,4 +142,14 @@ class UITests(unittest.TestCase):
         self.assertNotIn('★',self.w.tree.currentItem().text(0))
         self.assertTrue(any('추천 버전' in x.text() and x.isVisibleTo(self.w) for x in self.w.findChildren(QPushButton)))
         self.s.delete(v);self.w.refresh(g);self.assertIn('★',self.w.tree.currentItem().text(0))
+    def test_korean_update_tab_ui(self):
+        from PySide6.QtWidgets import QTabWidget
+        series=self.s.create('series','한글 업데이트 테스트');g=self.s.create('game','3DS 작품',series,2015,'3DS')
+        self.s.add_tab(g,'update');self.s.add_tab(g,'korean_update')
+        self.w.refresh(g);self.app.processEvents()
+        tabs=[t for t in self.w.findChildren(QTabWidget) if not t.isHidden()]
+        labels=[t.tabText(i) for t in tabs for i in range(t.count())]
+        self.assertIn('업데이트',labels);self.assertIn('한글 업데이트',labels)
+        self.s.remove_tab(g,'korean_update');self.w.refresh(g);self.app.processEvents()
+        self.assertFalse(any(t.tabText(i)=='한글 업데이트' for t in self.w.findChildren(QTabWidget) if not t.isHidden() for i in range(t.count())))
 if __name__=='__main__':unittest.main()
