@@ -480,7 +480,7 @@ class Tests(unittest.TestCase):
         self.s.remove_tab(g,'korean_update');self.assertNotIn('korean_update',self.s.roles(g))
         p=self.base/'translated.cia';p.write_bytes(b'translated update')
         with patch('core.ctr_update_metadata',return_value=(0x0004000e01234500,16,'plain')) as validate:
-            self.s.import_bundle(g,'korean_update',[p]);validate.assert_called_once_with(p)
+            self.s.import_bundle(g,'korean_update',[p]);validate.assert_called_once_with(p.resolve())
         b=self.s.bundles(g,'korean_update')[0]
         self.assertEqual(self.s.bundle_files(b)[0].name,'3DS 테스트 한글 업데이트.cia')
         self.assertTrue(self.s.state(g)['korean_update']);self.assertFalse(self.s.state(g)['fan'])
