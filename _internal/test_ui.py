@@ -46,6 +46,28 @@ class UITests(unittest.TestCase):
         self.assertTrue(any(b.text()=='업데이트 / DLC 적용판 생성' for b in self.w.findChildren(QPushButton)))
         self.assertTrue(any(b.text()=='한글판 생성' for b in self.w.findChildren(QPushButton)))
         self.assertFalse(any(b.text()=='복호화' for b in self.w.findChildren(QPushButton)))
+    def test_wua_folder_drop_routes_to_conversion(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QDialog,QComboBox
+        series=self.s.create('series','Wii U');g=self.s.create('game','게임',series,2013,'WIIU')
+        source=Path(self.t.name)/'folder'
+        for part in ('code','content','meta'):(source/part).mkdir(parents=True)
+        (source/'code'/'app.xml').write_text('<app><title_id>0005000012345678</title_id><title_version>0000</title_version></app>')
+        (source/'code'/'cos.xml').write_text('<app/>')
+        (source/'code'/'game.rpx').write_bytes(b'\x7fELF'+bytes(100))
+        (source/'meta'/'meta.xml').write_text('<menu><title_id>0005000012345678</title_id><title_version>0</title_version></menu>')
+        (source/'content'/'data').write_bytes(b'fixture')
+        def accept(d):
+            for combo in d.findChildren(QComboBox):
+                if combo.findText('일본')>=0:combo.setCurrentText('일본')
+            self.assertTrue(any('WUA로 변환' in l.text() for l in d.findChildren(QLabel)))
+            return QDialog.DialogCode.Accepted
+        def run(task,stage,*args):
+            self.assertIn('WUA 변환',stage);task(self.s)
+        with patch.object(QDialog,'exec',accept),patch.object(self.w,'run',run):self.w.import_files(g,'original',[str(source)])
+        self.assertEqual(self.s.bundle_files(self.s.bundles(g,'original')[0])[0].name,'게임 일본판.wua')
+        self.assertTrue((source/'code'/'game.rpx').exists())
     def test_tree_collapsed_start_and_passive_refresh(self):
         series=self.s.create('series','시리즈')
         sub=self.s.create('subseries','세부 시리즈',series)

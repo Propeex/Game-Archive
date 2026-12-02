@@ -91,3 +91,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.22: GC판 추출 N64 ROM의 예외는 헤더 확인한 .z64/.n64/.v64/.64만 허용. 기종 및 데이터/확장자 유지. GC 출처는 사용자 확인, 자동 변환 금지.
 
 - v0.9.23: WUA 업데이트/DLC는 독립 타이틀로 통합, 원본 유지, Title ID/버전과 해시 검증, wua_contents 기반 적용 파일명. CIA DLC는 별도 설치 타이틀 유지(허위 통합 금지). 암호화 Wii U 패키지는 미지원.
+
+- v0.9.24: 복호화 Wii U 폴더 원본/한글판 등록 시 WUA 자동 변환. app.xml 실제 Title ID/hex version 우선, meta.xml 본편 ID 업데이트 예외 허용. 폴더 구조/원본 해시 보존 및 재조립 검증. 암호화된 패키지 자동 복호화 금지.

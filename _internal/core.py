@@ -598,8 +598,19 @@ class Store(Archive):
     def import_bundle(self,id,role,paths,region='',memo='',applied_update=None,wua_titles=None):
         progress=getattr(self,'progress',None)
         report_progress(progress,'파일 확인 중')
-        row=self.get(id); code=row['platform']; pinfo=PLATFORMS.get(code,{}); plan,warnings=import_plan(paths)
+        row=self.get(id);code=row['platform'];pinfo=PLATFORMS.get(code,{})
         if not row['platform_active']:raise ValueError('선택 해제된 기종입니다.')
+        if code=='WIIU' and role in ('original','korean') and any(Path(p).is_dir() for p in paths):
+            if len(paths)!=1 or not Path(paths[0]).is_dir():raise ValueError('복호화된 Wii U 게임 폴더를 한 개씩 등록하세요.')
+            if role=='original' and region not in ('일본','북미','유럽','세계','한국'):raise ValueError('지역을 선택하세요.')
+            source=Path(paths[0])
+            report_progress(progress,'Wii U 폴더 구조 및 타이틀 정보 검사')
+            prepared=wua_game_folder_plan(source)
+            with tempfile.TemporaryDirectory(prefix='GameArchiveWUAImport-',dir=self.root) as work:
+                out=Path(work)/'converted.wua'
+                result=wua_pack(source,out,progress,prepared_plan=prepared)
+                return self.import_bundle(id,role,[out],region,memo,wua_titles=result['titles'])
+        plan,warnings=import_plan(paths)
         if code=='3DS' and role=='patch' and len(paths)==1:
             source=Path(paths[0])
             if source.is_dir() and source.name.casefold() in ('romfs','extractedromfs','exefs','extractedexefs'):
@@ -931,7 +942,7 @@ def wua_reparse(path):
     st=path.lstat()
     return path.is_symlink() or bool(getattr(st,'st_file_attributes',0)&0x400)
 
-def wua_folder_plan(root,original=None,require_base=True):
+def wua_folder_plan(root,original=None,require_base=True,validate_layout=True):
     import stat
     root=Path(root)
     if not root.is_dir() or wua_reparse(root):raise ValueError('올바른 WUA 작업 폴더가 아닙니다.')
@@ -958,7 +969,7 @@ def wua_folder_plan(root,original=None,require_base=True):
                 files[parts]=(p,st.st_size);total+=st.st_size
             else:raise ValueError('WUA는 일반 파일과 폴더만 지원합니다.')
     if not files or not 0<total<=WUA_MAX_BYTES:raise ValueError('WUA 작업 데이터 크기 제한 초과 또는 빈 데이터')
-    return dirs,files,total,wua_title_layout(dirs,files,require_base)
+    return dirs,files,total,wua_title_layout(dirs,files,require_base) if validate_layout else ()
 
 def wua_read_exact(f,offset,size):
     f.seek(offset);data=f.read(size)
@@ -1112,12 +1123,12 @@ def wua_read_content(source,destination=None,progress=None,require_base=True):
     if dest is not None and any(k!=v for k,v in mapping.items()):result['disk_mapping']=mapping
     return result
 
-def wua_pack(root,out,progress=None,original=None,require_base=True,allow_unchanged=False):
+def wua_pack(root,out,progress=None,original=None,require_base=True,allow_unchanged=False,prepared_plan=None):
     import struct
     from collections import deque
     root=Path(root);out=Path(out)
     if out.suffix.lower()!='.wua' or os.path.lexists(out) or inside(out,root):raise ValueError('잘못된 WUA 결과 경로')
-    dirs,files,total,titles=wua_folder_plan(root,original,require_base)
+    dirs,files,total,titles=prepared_plan if prepared_plan is not None else wua_folder_plan(root,original,require_base)
     duplicates=(original or {}).get('duplicates',{})
     if original is not None and titles!=original['titles']:raise ValueError('본편/업데이트/DLC 타이틀 폴더가 변경되었습니다.')
     if duplicates:
@@ -1200,7 +1211,7 @@ def wua_validate_addon_titles(titles,role):
     title,version=titles[0].lower().split('_v')
     if not re.fullmatch(r'[0-9a-f]{16}',title) or not version.isdecimal() or int(version)>65535:raise ValueError('Wii U 타이틀 ID/버전 오류')
 
-def wua_xml_title(path):
+def wua_xml_title(path,app=False):
     import xml.etree.ElementTree as ET
     path=Path(path)
     if path.stat().st_size>2*1024**2:raise ValueError('Wii U 메타데이터 크기 제한 초과')
@@ -1210,13 +1221,85 @@ def wua_xml_title(path):
     except ET.ParseError as exc:raise ValueError('Wii U meta.xml 오류') from exc
     title=(root.findtext('title_id') or '').strip().lower()
     version=(root.findtext('title_version') or '').strip()
-    if not re.fullmatch(r'[0-9a-f]{16}',title) or not re.fullmatch(r'[0-9]{1,5}',version) or int(version)>65535:raise ValueError('Wii U meta.xml에 올바른 Title ID/버전이 없습니다.')
-    return title+'_v'+str(int(version))
+    valid_version=re.fullmatch(r'[0-9a-fA-F]{1,4}' if app else r'[0-9]{1,5}',version)
+    if not re.fullmatch(r'[0-9a-f]{16}',title) or not valid_version or int(version,16 if app else 10)>65535:raise ValueError('Wii U '+('app.xml' if app else 'meta.xml')+'에 올바른 Title ID/버전이 없습니다.')
+    if app and root.tag!='app':raise ValueError('Wii U app.xml 루트 오류')
+    return title+'_v'+str(int(version,16 if app else 10))
+
+def wua_title_metadata(meta,app=None):
+    # Cemu uses code/app.xml (hex version). Update meta.xml may contain
+    # the base title ID and a different version; app.xml is authoritative.
+    declared=wua_xml_title(meta)
+    if app is None:return declared
+    actual=wua_xml_title(app,app=True)
+    aid,mid=actual[:16],declared[:16]
+    if mid!=aid and not (aid[:8] in ('0005000e','0005000c') and mid=='00050000'+aid[8:]):
+        raise ValueError('Wii U app.xml과 meta.xml의 타이틀 ID 불일치')
+    return actual
+
+def wua_game_folder_plan(root):
+    # Accept one decrypted title directory, or a directory containing
+    # complete independent title directories (base + matching add-ons).
+    # Do not silently discard files outside a title.
+    dirs,files,total,_=wua_folder_plan(root,validate_layout=False)
+    metas=[p for p in files if len(p) in (2,3) and tuple(x.lower() for x in p[-2:])==('meta','meta.xml')]
+    if not metas:raise ValueError('Wii U 복호화 폴더에 meta/meta.xml이 없습니다. APP/H3 암호화 패키지는 먼저 복호화하세요.')
+    prefixes={p[:-2]:p for p in metas}
+    if len(prefixes)!=len(metas) or (() in prefixes and len(prefixes)!=1):raise ValueError('Wii U 타이틀 폴더 구조가 중복되었습니다.')
+    normalized_dirs=set();normalized_files={};identities=set();base_ids=[];title_names={}
+    for prefix,meta in prefixes.items():
+        # Top-level filesystem directory names are canonicalized, not the
+        # paths inside code/content/meta (which may be referenced by games).
+        app=[p for p in files if p[:-2]==prefix and tuple(x.lower() for x in p[-2:])==('code','app.xml')]
+        cos=[p for p in files if p[:-2]==prefix and tuple(x.lower() for x in p[-2:])==('code','cos.xml')]
+        if len(app)!=1 or len(cos)!=1:raise ValueError('복호화 타이틀에 code/app.xml 및 code/cos.xml이 필요합니다: '+str(files[meta][0]))
+        title=wua_title_metadata(files[meta][0],files[app[0]][0]);ident=title[:16]
+        if ident in identities:raise ValueError('같은 Title ID의 타이틀이 여러 개 있습니다: '+title)
+        identities.add(ident)
+        if ident.startswith('00050000'):base_ids.append(ident)
+        elif not ident.startswith(('0005000e','0005000c')):raise ValueError('지원하지 않는 Wii U 타이틀 종류: '+title)
+        if prefix and re.fullmatch(r'[0-9a-fA-F]{16}_v[0-9]+',prefix[0]) and prefix[0].lower()!=title:raise ValueError('타이틀 폴더명과 app.xml Title ID/버전 불일치: '+prefix[0])
+        title_names[prefix]=title;normalized_dirs.add((title,))
+    if len(base_ids)!=1:raise ValueError('본편 Wii U 타이틀이 정확히 하나 필요합니다.')
+    base_id=base_ids[0]
+    if any(x not in (base_id,'0005000e'+base_id[8:],'0005000c'+base_id[8:]) for x in identities):raise ValueError('본편과 Title ID/지역이 다른 업데이트 또는 DLC가 섞여 있습니다.')
+    keys=set()
+    for parts in [*dirs,*files]:
+        if parts in prefixes and parts in dirs:continue
+        prefix=() if () in prefixes else parts[:1]
+        if prefix not in title_names:raise ValueError('타이틀 폴더 외부의 파일 또는 폴더: '+repr('/'.join(parts)))
+        rel=parts[len(prefix):]
+        if not rel or rel[0].lower() not in ('code','content','meta','aoc'):raise ValueError('Wii U 타이틀에 예상하지 않은 파일/폴더: '+repr('/'.join(parts)))
+        if parts in files and len(rel)==1:raise ValueError('Wii U 타이틀 구성 폴더 대신 파일이 있습니다.')
+        new=(title_names[prefix],rel[0].lower(),*rel[1:])
+        # Standard XML filenames are canonical; other file paths stay exact.
+        if len(new)==3 and new[1:]==('code',new[2]) and new[2].lower() in ('app.xml','cos.xml'):new=(new[0],new[1],new[2].lower())
+        if len(new)==3 and new[1]=='meta' and new[2].lower()=='meta.xml':new=(new[0],new[1],'meta.xml')
+        key=wua_path_key(new)
+        if key in keys:raise ValueError('Wii U 정규화 경로 충돌: '+repr('/'.join(new)))
+        keys.add(key)
+        if parts in dirs:normalized_dirs.add(new)
+        else:normalized_files[new]=files[parts]
+    titles=wua_title_layout(normalized_dirs,normalized_files)
+    for title in titles:
+        if not any(p[0]==title and len(p)>2 and p[1] in ('content','aoc','code') for p in normalized_files if p[-1].lower() not in ('app.xml','cos.xml')):
+            raise ValueError('Wii U 타이틀 실제 데이터 누락: '+title)
+        if title.startswith('00050000'):
+            executables=[v[0] for p,v in normalized_files.items() if len(p)==3 and p[:2]==(title,'code') and p[-1].lower().endswith('.rpx')]
+            if not any(wua_rpx_header(p) for p in executables):raise ValueError('Wii U 본편 RPX 실행 파일 헤더 오류: '+title)
+    return normalized_dirs,normalized_files,total,titles
+
+def wua_rpx_header(path):
+    with Path(path).open('rb') as stream:
+        return stream.read(4)==b'\x7fELF'
 
 def wua_addon_plan(plan,role):
     meta=[k for k in plan if len(k.parts)>=2 and tuple(x.lower() for x in k.parts[-2:])==('meta','meta.xml')]
     if len(meta)!=1:raise ValueError('복호화된 업데이트/DLC 폴더의 meta/meta.xml 하나가 필요합니다. 암호화된 APP/H3 패키지는 먼저 복호화하세요.')
-    prefix=meta[0].parts[:-2];title=wua_xml_title(plan[meta[0]])
+    prefix=meta[0].parts[:-2]
+    apps=[v for k,v in plan.items() if k.parts[:-2]==prefix and tuple(x.lower() for x in k.parts[-2:])==('code','app.xml')]
+    if len(apps)>1:raise ValueError('Wii U app.xml 중복')
+    title=wua_title_metadata(plan[meta[0]],apps[0] if apps else None)
     wua_validate_addon_titles((title,),role)
     result={}
     for key,path in plan.items():
@@ -1254,7 +1337,8 @@ def wua_merge(sources,work,out,progress=None):
             if len(bases)==1:base_id=bases[0].lower()[:16]
             elif not bases and '0000000000000000_v0' in titles:
                 root='0000000000000000_v0';meta=(root,'meta','meta.xml')
-                actual=wua_xml_title(stage.joinpath(*result.get('disk_mapping',{}).get(meta,meta)))
+                app=(root,'code','app.xml');mapping=result.get('disk_mapping',{})
+                actual=wua_title_metadata(stage.joinpath(*mapping.get(meta,meta)),stage.joinpath(*mapping.get(app,app)) if app in result['manifest'] else None)
                 if not actual.startswith('00050000'):raise ValueError('0 ID WUA의 실제 본편 Title ID를 확인할 수 없습니다.')
                 base_id=actual[:16]
             else:raise ValueError('통합하려면 Wii U 본편 타이틀이 정확히 하나여야 합니다.')
@@ -1275,7 +1359,8 @@ def wua_merge(sources,work,out,progress=None):
             meta=(title,'meta','meta.xml')
             if ident[:8] in ('0005000e','0005000c'):
                 if meta not in manifest or not any(len(p)>2 and p[1].lower() in ('code','content','aoc') for p in manifest):raise ValueError('업데이트/DLC 메타데이터 또는 데이터 누락: '+title)
-                actual=wua_xml_title(stage.joinpath(*mapping.get(meta,meta)))
+                app=(title,'code','app.xml')
+                actual=wua_title_metadata(stage.joinpath(*mapping.get(meta,meta)),stage.joinpath(*mapping.get(app,app)) if app in manifest else None)
                 if actual.lower()!=title.lower():raise ValueError('WUA 폴더와 meta.xml의 Title ID/버전 불일치: '+title)
             if ident in catalog:
                 prior=catalog[ident]
