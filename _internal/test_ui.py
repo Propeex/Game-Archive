@@ -169,6 +169,17 @@ class UITests(unittest.TestCase):
         self.assertNotIn('★',self.w.tree.currentItem().text(0))
         self.assertTrue(any('추천 버전' in x.text() and x.isVisibleTo(self.w) for x in self.w.findChildren(QPushButton)))
         self.s.delete(v);self.w.refresh(g);self.assertIn('★',self.w.tree.currentItem().text(0))
+    def test_clear_nested_widgets(self):
+        from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QTabWidget
+        from app import clear
+        container=QWidget();layout=QVBoxLayout(container);row=QHBoxLayout();layout.addLayout(row)
+        section=QWidget();inner=QVBoxLayout(section);tabs=QTabWidget();inner.addWidget(tabs);row.addWidget(section)
+        self.assertEqual(len(container.findChildren(QTabWidget)),1)
+        clear(layout)
+        self.assertEqual(layout.count(),0)
+        self.assertIsNone(section.parent())
+        self.assertEqual(len(container.findChildren(QTabWidget)),0)
+        self.app.processEvents()
     def test_multiplatform_editor_and_split(self):
         from PySide6.QtWidgets import QSplitter,QTabWidget
         series=self.s.create('series','동시 출시')

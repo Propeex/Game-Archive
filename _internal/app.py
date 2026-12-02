@@ -19,8 +19,9 @@ def game_color(status,recommended,rom_required=True):
 def clear(l):
     while l.count():
         i=l.takeAt(0)
-        if i.widget():
-            i.widget().hide();i.widget().setParent(None);i.widget().deleteLater()
+        w=i.widget()
+        if w is not None:
+            w.hide();w.setParent(None);w.deleteLater()
         elif i.layout():clear(i.layout())
 
 def form_dialog(parent,title):
