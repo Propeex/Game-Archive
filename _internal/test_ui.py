@@ -27,6 +27,21 @@ class UITests(unittest.TestCase):
             if it.value().data(0,USER)==c:titles.append(it.value().text(0))
             it+=1
         self.assertEqual(len(titles),2);self.assertTrue(all('합본 수정' in x for x in titles))
+    def test_dual_role_tree_and_panel(self):
+        series=self.s.create('series','젤다');a=self.s.create('game','신들의 트라이포스',series,1991,'SNES')
+        b=self.s.create('game','신들의 트라이포스 & 4개의 검',series,2002,'GBA')
+        c=self.s.create('version','4개의 검 이식',b,2011,'NDS')
+        self.s.link(a,b);self.w.refresh(b);self.app.processEvents()
+        it=QTreeWidgetItemIterator(self.w.tree);parents=[];child_counts=[]
+        while it.value():
+            node=it.value()
+            if node.data(0,USER)==b:
+                parents.append(node.parent().data(0,USER));child_counts.append(node.childCount())
+            it+=1
+        self.assertCountEqual(parents,[series,a]);self.assertCountEqual(child_counts,[0,1])
+        self.assertTrue(any(x.text()=='연결된 원작' for x in self.w.findChildren(QLabel)))
+        self.assertTrue(any(x.text()=='관련 작품' for x in self.w.findChildren(QLabel)))
+        self.assertTrue(any('추천 버전' in x.text() and x.isVisibleTo(self.w) for x in self.w.findChildren(QPushButton)))
     def test_date_editor(self):
         series=self.s.create('series','시리즈');g=self.s.create('game','원작',series,1991,'NES');self.s.update(g,month=11,day=1,date_precision=2);e=Editor(self.w,'game',self.s.get(g));self.assertEqual(e.month.text(),'11');self.assertEqual(e.day.text(),'');self.w.refresh(g);self.assertTrue(any('1991.11.XX' in x.text() for x in self.w.findChildren(QLabel)))
     def test_recommendations_and_editor(self):

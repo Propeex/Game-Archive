@@ -67,3 +67,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.10: 자동 추천은 related 연결이 없는 원작에 대한 파생 상태이며 recommendations 테이블에 쓰지 않는다. 수동 선택 보존 및 관련판 변경 즉시 반영.
 
 - v0.9.11: korean_update 역할은 3DS 선택형 보관함, 일반 update 및 korean과 별도. CIA 업데이트 형식 검증, 수집 상태 및 휴지통 지원. 일반 업데이트 병합 동작은 그대로 유지.
+
+- v0.9.12: `related`의 version은 `game` 또는 `version`을 참조할 수 있다. 독립 원작은 기존 `game` 종류와 별칭을 사용하고 별칭은 하위 트리를 반복하지 않는다. `promote_version`은 기존 version의 ID와 연결을 유지하고 물리 폴더만 같은 시리즈로 이동한다. 순환 관계 금지, 원작별 추천 독립 유지.

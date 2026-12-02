@@ -203,8 +203,23 @@ class Main(QMainWindow):
         if p['kind'] in ('series','subseries'):self.create('game',p['id'])
         elif p['kind']=='game':self.create('version',p['id'])
     def related_panel(self,r):
-        id=r['id'];isbase=r['kind']=='game';panel=QFrame();panel.setObjectName('relatedPanel');l=QVBoxLayout(panel);l.setContentsMargins(8,8,8,8)
-        heading=QHBoxLayout();heading.addWidget(QLabel('관련 작품'));heading.addStretch();l.addLayout(heading)
+        panel=QWidget();layout=QVBoxLayout(panel);layout.setContentsMargins(0,0,0,0)
+        if r['kind']=='game':
+            layout.addWidget(self.relation_list(r,True),1)
+            layout.addWidget(self.relation_list(r,False),1)
+        else:
+            layout.addWidget(self.relation_list(r,False),1)
+            promote=button('원작으로도 등록',lambda:self.promote_version(r['id']))
+            promote.setToolTip('기존 관련 관계와 파일을 유지하고 독립 원작으로도 표시')
+            layout.addWidget(promote)
+        return panel
+    def promote_version(self,id):
+        if self.manual_session:return self.error('CIA 수동 편집을 완료하거나 취소한 뒤 변경하세요.')
+        if QMessageBox.question(self,'원작으로도 등록','기존 관련 작품 연결과 등록 파일을 유지하면서 독립 원작으로도 등록할까요?\n작품 폴더는 같은 시리즈의 원작 위치로 이동합니다.')==QMessageBox.StandardButton.Yes:
+            self.act(lambda:self.store.promote_version(id),id)
+    def relation_list(self,r,isbase):
+        id=r['id'];panel=QFrame();panel.setObjectName('relatedPanel');l=QVBoxLayout(panel);l.setContentsMargins(8,8,8,8)
+        heading=QHBoxLayout();heading.addWidget(QLabel('관련 작품' if isbase else '연결된 원작'));heading.addStretch();l.addLayout(heading)
         ls=RelatedList();ls.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection);l.addWidget(ls,1)
         rows=self.store.family(id)[1:] if isbase else self.store.bases(id)
         for x in rows:
@@ -218,7 +233,7 @@ class Main(QMainWindow):
             it=ls.currentItem()
             if it:
                 other=it.data(USER);self.act(lambda:self.store.unlink(id,other) if isbase else self.store.unlink(other,id),id);return
-            candidates=self.store.link_candidates(id);names=[f"{x['name']} · {x['year']} · {x['platform']} [{x['id'][:8]}]" for x in candidates]
+            candidates=self.store.link_candidates(id,as_base=isbase);names=[f"{x['name']} · {x['year']} · {x['platform']} [{x['id'][:8]}]" for x in candidates]
             if not names:return QMessageBox.information(self,'관련작품','같은 시리즈에서 연결할 작품이 없습니다.')
             value=pick(self,'기존 작품 연결','작품 선택',names)
             if value:
@@ -252,12 +267,13 @@ class Main(QMainWindow):
         self.tree.setCurrentItem(it);m=QMenu(self);r=self.store.get(self.selected)
         if r['kind'] in ('series','subseries'):m.addAction('게임 생성',self.game)
         elif r['kind'] in GAME_KINDS:pass
+        if r['kind']=='version':m.addAction('원작으로도 등록',lambda:self.promote_version(r['id']))
         m.addAction('정보 수정',self.edit_node);m.addAction('항목 삭제',self.delete_node);m.exec(self.tree.viewport().mapToGlobal(pos))
     def delete_node(self):
         if self.manual_session:return self.error('CIA 수동 편집을 완료하거나 취소한 뒤 항목을 삭제하세요.')
         if not self.selected:return
         r=self.store.get(self.selected)
-        if QMessageBox.question(self,'삭제',f"'{r['name']}' 및 하위 등록 정보를 삭제할까요?\n다른 원작에 연결된 관련작품은 보존됩니다. 관련작품 자체를 삭제하면 모든 연결이 제거됩니다.\n파일은 별도 삭제 폴더에 보존됩니다. DB 자동 복원은 지원하지 않습니다.")!=QMessageBox.StandardButton.Yes:return
+        if QMessageBox.question(self,'삭제',f"'{r['name']}' 및 하위 등록 정보를 삭제할까요?\n다른 원작에 연결된 하위 관련작품은 보존됩니다. 선택한 작품 자체를 삭제하면 모든 표시 위치와 연결이 제거됩니다.\n파일은 별도 삭제 폴더에 보존됩니다. DB 자동 복원은 지원하지 않습니다.")!=QMessageBox.StandardButton.Yes:return
         self.act(lambda:(self.store.backup(),self.store.delete(r['id'])),r['parent'] or '')
     def render(self):
         clear(self.body);r=self.store.get(self.selected) if self.selected else None;self.edit.setVisible(bool(r));self.remove.setVisible(bool(r));self.crumb.setText('')

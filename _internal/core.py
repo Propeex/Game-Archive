@@ -113,14 +113,36 @@ class Store(Archive):
         row=self.get(id)
         while row['parent']:row=self.get(row['parent'])
         return row['id']
-    def link_candidates(self,id):
-        row=self.get(id); base=row['kind']=='game'
+    def reaches(self,start,target):
+        # Directed relation graph, independent of physical folder ownership.
+        return bool(self.db.execute("""WITH RECURSIVE reach(id) AS (
+            SELECT ? UNION SELECT r.version FROM related r JOIN reach ON r.base=reach.id
+            ) SELECT 1 FROM reach WHERE id=?""",(start,target)).fetchone())
+    def link_candidates(self,id,as_base=None):
+        row=self.get(id); base=row['kind']=='game' if as_base is None else as_base
+        if row['kind'] not in GAME_KINDS or (base and row['kind']!='game'):return []
         linked={r['id'] for r in (self.family(id) if base else self.bases(id))}
-        return [r for r in self.all() if r['kind']==('version' if base else 'game') and r['id'] not in linked and self.top_series(r['id'])==self.top_series(id)]
+        return [r for r in self.all() if r['kind'] in (GAME_KINDS if base else ('game',)) and r['id']!=id and r['id'] not in linked and self.top_series(r['id'])==self.top_series(id) and not self.reaches(r['id'] if base else id,id if base else r['id'])]
     def link(self,base,version):
-        if self.get(base)['kind']!='game' or self.get(version)['kind']!='version':raise ValueError('원작과 관련 버전만 연결할 수 있습니다.')
+        if self.get(base)['kind']!='game' or self.get(version)['kind'] not in GAME_KINDS:raise ValueError('원작과 게임 작품만 연결할 수 있습니다.')
         if self.top_series(base)!=self.top_series(version):raise ValueError('같은 최상위 시리즈의 작품만 연결할 수 있습니다.')
+        if self.reaches(version,base):raise ValueError('자기 자신 또는 순환 관계는 연결할 수 없습니다.')
         with self.db:self.db.execute('INSERT OR IGNORE INTO related VALUES(?,?)',(base,version))
+    def promote_version(self,id):
+        # Keep the same node and every bundle/relationship; move only its owned folder.
+        row=self.get(id)
+        if row['kind']!='version':raise ValueError('관련 작품만 독립 원작으로 등록할 수 있습니다.')
+        base=self.get(row['parent']);parent=base['parent']
+        if not parent or self.get(parent)['kind'] not in ('series','subseries'):raise ValueError('독립 원작을 등록할 시리즈가 없습니다.')
+        old=self.path(id);new=self.path(parent)/row['folder']
+        if not old.is_dir() or new.exists():raise ValueError('작품 폴더를 안전하게 이동할 수 없습니다.')
+        self.backup()
+        old.rename(new)
+        try:
+            with self.db:self.db.execute("UPDATE nodes SET kind='game',parent=? WHERE id=?",(parent,id))
+        except Exception:
+            new.rename(old)
+            raise
     def unlink(self,base,version):
         r=self.get(version)
         if r['parent']==base:
