@@ -95,6 +95,13 @@ class UITests(unittest.TestCase):
         self.s.import_bundle(v,'original',[q],'일본');self.w.refresh(g)
         self.assertEqual(parent().foreground(0).color().name(),'#77bd96')
         self.assertFalse(parent().isExpanded())
+        # Linked independent games are also visible as related child rows.
+        linked=self.s.create('game','관련 원작',series,2002,'GBA');self.s.link(g,linked)
+        self.w.refresh(g)
+        self.assertEqual(parent().foreground(0).color().name(),'#e6c45c')
+        self.s.update(linked,rom_required=False);self.w.refresh(g)
+        self.assertEqual(parent().foreground(0).color().name(),'#77bd96')
+        self.assertFalse(parent().isExpanded())
     def test_tree_collapsed_start_and_passive_refresh(self):
         series=self.s.create('series','시리즈')
         sub=self.s.create('subseries','세부 시리즈',series)

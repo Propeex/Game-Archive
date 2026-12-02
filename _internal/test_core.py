@@ -535,7 +535,10 @@ class Tests(unittest.TestCase):
         (base/'content'/'zero').touch()
         old=self.make_wua_decrypted_folder(root/'0005000e12345678_v16','0005000e12345678',16,'0005000012345678')
         (old/'content'/'old-only').write_bytes(b'old'*WUA_BLOCK)
-        src=self.base/'base.wua';wua_pack(root,src)
+        src=self.base/'base.wua'
+        if os.environ.get('GAMEARCHIVE_TEST_ZARCHIVE'):
+            subprocess.run([os.environ['GAMEARCHIVE_TEST_ZARCHIVE'],str(root),str(src)],check=True,capture_output=True)
+        else:wua_pack(root,src)
         up=self.make_wua_decrypted_folder(self.base/'update','0005000e12345678',32,'0005000012345678')
         dl=self.make_wua_decrypted_folder(self.base/'dlc','0005000c12345678',1,'0005000012345678')
         bid=self.s.import_bundle(g,'original',[src],'일본');uid=self.s.import_bundle(g,'update',[up]);did=self.s.import_bundle(g,'dlc',[dl])
@@ -556,6 +559,13 @@ class Tests(unittest.TestCase):
                 return {wua_read_exact(f,*block) for block in blocks}
         self.assertTrue(frames(out)<=set.union(*(frames(p) for p in paths)))
         self.assertEqual(self.s.status(b,True),2)
+        # A changed registered input must fail without registering another result.
+        with paths[1].open('r+b') as stream:
+            first=stream.read(1);stream.seek(0);stream.write(bytes([first[0]^1]))
+        count=len(self.s.bundles(g,'original'))
+        with self.assertRaisesRegex(ValueError,'SHA-256'):self.s.apply_wua_addons(g,bid,uid,did)
+        self.assertEqual(len(self.s.bundles(g,'original')),count)
+        self.assertEqual(digest(out),result['archive_sha256'])
         if os.environ.get('GAMEARCHIVE_TEST_ZARCHIVE'):
             extracted=self.base/'official-direct'
             subprocess.run([os.environ['GAMEARCHIVE_TEST_ZARCHIVE'],str(out),str(extracted)],check=True,capture_output=True)
