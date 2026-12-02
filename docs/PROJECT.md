@@ -258,3 +258,5 @@
 
 ## v0.9.25
 - 복호화 Wii U 게임 폴더와 WUP/NUS 설치 패키지가 함께 있는 경우 등록 오류 개선. 정상적인 복호화 타이틀 구조/메타데이터/RPX 검증을 통과한 폴더 바로 아래의 8자리 16진수 `.app`/`.h3`, `title.tmd`/`title.tik`/`title.cert`만 변환·등록 대상에서 제외. `code/content/meta/aoc` 내부 파일과 원본 설치 패키지 전체는 보존. 여러 타이틀을 포함한 경우 각 검증된 타이틀 바로 아래에만 적용. 미확인 추가 파일, 불완전한 복호화, 암호화 패키지 단독은 계속 거부. Wii U 업데이트/DLC 폴더 등록에도 동일 규칙 적용, 혼재 폴더의 app.xml 필수 확인.
+
+- v0.9.25 배포 완료: 6390d654e58046b6f41b41b6866afd6bd1dfc2df. Windows CI 99개 통과(100개 중 Linux 전용 1개 제외), 공식 ZArchive v0.1.2 양방향 교차 테스트 1개 통과. ZIP(1,286,114바이트) 및 SHA-256 자산 업로드 확인, 빌드 해시 일치. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46930425922) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.25). 설치 패키지 잔여 APP/H3/TMD/TIK/CERT 혼재 폴더 변환, 내부 동명 파일과 원본 보존, 업데이트/DLC 혼재 폴더 및 알 수 없는 파일/불완전한 복호화 거부 검증. 실제 사용자 게임 폴더 및 Cemu 구동은 미검증.
