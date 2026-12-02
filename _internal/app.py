@@ -382,8 +382,6 @@ class Main(QMainWindow):
         panes.addWidget(self.related_panel(r),1)
     def render_platform(self,r,body,multiple):
         id=r['id'];code=r['platform'];heading=QLabel(code+'  ·  '+['미수집','부분 수집','수집 완료'][self.store.collect_slot(id)]);heading.setObjectName('platformHeading');body.addWidget(heading)
-        if multiple and code!='PC':
-            exempt=QCheckBox('롬 필요 없음');exempt.setChecked(not r['rom_required']);exempt.toggled.connect(lambda checked:self.act(lambda:self.store.update(id,rom_required=not checked)));body.addWidget(exempt)
         state=self.store.state(id)
         if not r['rom_required']:body.addWidget(QLabel('롬 보유 대상 아님'))
         if state['original'] or state['fan']:

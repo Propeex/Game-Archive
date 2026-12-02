@@ -248,6 +248,23 @@ class UITests(unittest.TestCase):
         self.assertIsNone(section.parent())
         self.assertEqual(len(container.findChildren(QTabWidget)),0)
         self.app.processEvents()
+    def test_multiplatform_details_no_rom_checkbox(self):
+        from PySide6.QtWidgets import QCheckBox,QSplitter
+        series=self.s.create('series','복수 기종 테스트')
+        g=self.s.create('game','동시 출시',series,2006,'WII')
+        self.s.set_platforms(g,['GC','WII'])
+        gc=self.s.platform_rows(g)[0]['id']
+        self.s.update(gc,rom_required=False)
+        self.w.refresh(g);self.app.processEvents()
+        split=self.w.findChild(QSplitter,'platformSplit')
+        self.assertEqual(split.count(),2)
+        self.assertFalse(any('롬 필요 없음' in c.text() for c in split.findChildren(QCheckBox)))
+        self.assertTrue(any(c.text()=='롬 보유 대상 아님' for c in split.widget(0).findChildren(QLabel)))
+        self.assertFalse(self.s.get(gc)['rom_required'])
+        self.assertTrue(self.s.get(g)['rom_required'])
+        editor=Editor(self.w,'game',self.s.get(g))
+        self.assertTrue(editor.no_rom.isChecked())
+        self.assertIn('롬 필요 없음',editor.no_rom.text())
     def test_multiplatform_editor_and_split(self):
         from PySide6.QtWidgets import QSplitter,QTabWidget
         series=self.s.create('series','동시 출시')
