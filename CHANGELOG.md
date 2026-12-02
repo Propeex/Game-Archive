@@ -1,6 +1,7 @@
 # Changelog
 
-## 0.9.21 — 검증 중
+## 0.9.21 — 2026-12-02 (배포 완료; Windows CI 88개 + 독립 교차 1개 통과)
+- Windows CI 88개 통과(89개 중 독립 교차 검증 1개는 Linux 전용), 공식 ZArchive v0.1.2 Linux 양방향 테스트 1개 통과. ZIP(1,278,354바이트) 및 SHA-256 자산 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46884825123) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.21). BPS 4가지 명령, 가변 정수 및 메타데이터, 겹치는 TargetCopy, 원본/결과/패치 CRC32 오류 거부, 결과 해시 확인, 원본 보존, 3DS 내부 code.bps 분리, Qt 패치 선택 창 검증. 실제 사용자 BPS 파일 및 네이티브 Windows 조작은 미검증.
 - BPS1 (.bps) 한글패치 지원: 등록/읽기 전용 분석/한글판 생성의 IPS·BPS·Xdelta 선택 목록에 통합. BPS 원본 크기와 원본·결과·패치 CRC32 필수 검증, 4가지 명령 및 가변 정수 처리, 겹치는 TargetCopy를 제한된 메모리로 처리. 오류/불일치 결과는 등록하지 않고 임시 파일 삭제, 기존 원본 보존. 3DS 내부 code.bps/ RomFS·ExeFS 패치는 전체 ROM 자동 적용 후보에서 제외하고 수동 처리 유지. 별도 프로그램 설치 불필요.
 
 ## 0.9.20 — 2026-12-02 (배포 완료; Windows CI 84개 + 독립 교차 1개 통과)
