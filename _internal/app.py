@@ -30,6 +30,40 @@ def form_dialog(parent,title):
 def pick(parent,title,question,items):
     val,ok=QInputDialog.getItem(parent,title,question,items,0,False);return val if ok else None
 
+class PlatformPicker(QDialog):
+    """Searchable multi-select picker. Selections survive changing the search."""
+    def __init__(self,parent,codes):
+        super().__init__(parent);self.setWindowTitle('기종 추가');self.resize(430,440)
+        self.codes=sort_platforms(codes);self.chosen=set()
+        layout=QVBoxLayout(self)
+        self.query=QLineEdit();self.query.setPlaceholderText('한글, 약칭, 영문 검색');layout.addWidget(self.query)
+        self.items=QListWidget();layout.addWidget(self.items,1)
+        self.summary=QLabel('');layout.addWidget(self.summary)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        self.add_button=buttons.button(QDialogButtonBox.StandardButton.Ok);self.add_button.setText('선택 기종 추가')
+        buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
+        self.items.itemChanged.connect(self.changed);self.query.textChanged.connect(self.populate)
+        self.populate('');self.query.setFocus()
+    def populate(self,text):
+        q=text.strip().casefold();self.items.blockSignals(True);self.items.clear()
+        for code in self.codes:
+            if q not in search(code) and q not in label(code).casefold():continue
+            item=QListWidgetItem(label(code));item.setData(USER,code)
+            item.setFlags(item.flags()|Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if code in self.chosen else Qt.CheckState.Unchecked)
+            self.items.addItem(item)
+        self.items.blockSignals(False);self.update_summary()
+    def changed(self,item):
+        code=item.data(USER)
+        if item.checkState()==Qt.CheckState.Checked:self.chosen.add(code)
+        else:self.chosen.discard(code)
+        self.update_summary()
+    def update_summary(self):
+        self.summary.setText(f'{len(self.chosen)}개 선택' + (' · '+ ' '.join(sort_platforms(self.chosen)) if self.chosen else ''))
+        self.add_button.setEnabled(bool(self.chosen))
+    def selected_codes(self):
+        return sort_platforms(self.chosen)
+
 class Editor(QDialog):
     def __init__(self,parent,kind,row=None):
         super().__init__(parent);self.kind=kind;self.row=dict(row) if row else {};self.setWindowTitle(KINDS[kind]+(' 수정' if row else ' 생성'));self.resize(470,220);l=QVBoxLayout(self);f=QFormLayout();l.addLayout(f);r=self.row
@@ -52,13 +86,16 @@ class Editor(QDialog):
         bb=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);bb.accepted.connect(self.validate);bb.rejected.connect(self.reject);l.addWidget(bb)
     def add_platform_item(self,code):
         if any(self.extra_platforms.item(i).data(USER)==code for i in range(self.extra_platforms.count())):return
-        item=QListWidgetItem(label(code));item.setData(USER,code);self.extra_platforms.addItem(item)
+        item=QListWidgetItem(label(code));item.setData(USER,code)
+        order=sort_platforms([code,*[self.extra_platforms.item(i).data(USER) for i in range(self.extra_platforms.count())]])
+        self.extra_platforms.insertItem(order.index(code),item)
     def add_platform(self):
         current=self.alias_map.get(self.platform.text(),canonical_platform(self.platform.text()))
         codes=[c for c in sort_platforms(PLATFORMS) if c!=current and not any(self.extra_platforms.item(i).data(USER)==c for i in range(self.extra_platforms.count()))]
         if not codes:return
-        name,ok=QInputDialog.getItem(self,'기종 추가','추가할 기종',[label(c) for c in codes],0,False)
-        if ok:self.add_platform_item(self.alias_map[name])
+        picker=PlatformPicker(self,codes)
+        if picker.exec()==QDialog.DialogCode.Accepted:
+            for code in picker.selected_codes():self.add_platform_item(code)
     def remove_platform(self):
         i=self.extra_platforms.currentRow()
         if i>=0:self.extra_platforms.takeItem(i)

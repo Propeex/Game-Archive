@@ -53,6 +53,36 @@ class UITests(unittest.TestCase):
         self.assertEqual(self.w.expanded_ids(),{other})
         self.w.tree.collapseAll();self.w.search.setText('황혼의 공주');self.w.search.clear()
         self.assertEqual(self.w.expanded_ids(),set())
+    def test_searchable_additional_platform_picker(self):
+        from app import PlatformPicker
+        from PySide6.QtCore import Qt
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QDialog
+        editor=Editor(self.w,'game')
+        editor.name.setText('동시 출시');editor.year.setText('2017');editor.choose_platform('WIIU')
+        editor.add_platform_item('GC')
+        def choose(picker):
+            self.assertNotIn('WIIU',picker.codes)
+            self.assertNotIn('GC',picker.codes)
+            picker.query.setText('NSW')
+            self.assertIn('NS',[picker.items.item(i).data(USER) for i in range(picker.items.count())])
+            item=next(picker.items.item(i) for i in range(picker.items.count()) if picker.items.item(i).data(USER)=='NS')
+            item.setCheckState(Qt.CheckState.Checked)
+            picker.query.setText('플레이스테이션 4')
+            self.assertEqual(picker.items.count(),1)
+            self.assertEqual(picker.items.item(0).data(USER),'PS4')
+            picker.items.item(0).setCheckState(Qt.CheckState.Checked)
+            picker.query.setText('Nintendo Switch')
+            self.assertTrue(any(picker.items.item(i).data(USER)=='NS' and picker.items.item(i).checkState()==Qt.CheckState.Checked for i in range(picker.items.count())))
+            picker.query.setText('nonexistent-platform')
+            self.assertEqual(picker.items.count(),0)
+            self.assertTrue(picker.add_button.isEnabled())
+            self.assertEqual(picker.selected_codes(),['PS4','NS'])
+            return QDialog.DialogCode.Accepted
+        with patch.object(PlatformPicker,'exec',choose):editor.add_platform()
+        self.assertEqual(editor.values()['platforms'],['GC','WIIU','PS4','NS'])
+        with patch.object(PlatformPicker,'exec',return_value=QDialog.DialogCode.Rejected):editor.add_platform()
+        self.assertEqual(editor.values()['platforms'],['GC','WIIU','PS4','NS'])
     def test_alias_tree(self):
         series=self.s.create('series','시리즈');a=self.s.create('game','원작 1',series,1986,'NES');b=self.s.create('game','원작 2',series,1987,'NES');c=self.s.create('version','합본',a,1993,'SNES');self.s.link(b,c);self.w.refresh(c)
         it=QTreeWidgetItemIterator(self.w.tree);parents=[]
