@@ -226,3 +226,5 @@
 - 단일 WUA 원본/한글판은 표준 파일명으로 등록·이름 변경. 기존 등록된 단일 WUA는 SHA-256 확인 및 DB 백업 후 안전하게 이름 통일. WUD/WUX·폴더 기반 파일명 정책은 유지.
 - 한글패치 읽기 전용 분석 기능 추가. IPS/Xdelta 전체 파일 적용만 자동 실행 지원(명시적 선택 필요), 3DS 내부 파일 교체는 CIA 수동 작업으로 제한. WUA 전체 바이너리 패치는 재조립 데이터 검증 후 등록. Graphic Pack, 전용 패처는 수동.
 - 주요 기종의 권장 보관 형식을 상세 기종 제목/원본 보관함 툴팁에 표시. 기존 포맷 허용 및 GC/WII RVZ→ISO 정책 유지; 일괄 변환/삭제 없음. 작업 복구와 생성 이력은 미추가.
+
+- v0.9.19 배포 완료: 3250fdb92deffb7744b7defaa29843ac60bbdcfc. Windows CI 83개 통과(84개 중 공식 교차 검증 1개는 Linux 전용), 독립 ZArchive v0.1.2 Linux 양방향 테스트 1개 통과, ZIP(1,274,849바이트) 및 SHA-256 자산 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46835877005) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.19). 합성 WUA의 특수문자·UTF-8 이름/경로 보존과 재조립, 기존 WUA 파일명 마이그레이션, 패치 읽기 전용 분석 및 권장 형식 툴팁 검증. 실제 사용자 오류 WUA·상용 WUA·Cemu 실행은 미검증.
