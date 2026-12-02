@@ -544,8 +544,15 @@ class Tests(unittest.TestCase):
         bid=self.s.import_bundle(g,'original',[src],'일본');uid=self.s.import_bundle(g,'update',[up]);did=self.s.import_bundle(g,'dlc',[dl])
         paths=[self.s.bundle_files(self.s.bundles(g,role)[0])[0] for role in ('original','update','dlc')]
         before=[digest(p) for p in paths]
-        with patch('core.wua_pack',side_effect=AssertionError('recompression forbidden')):
+        read_archive=wua_read_content;reads=[]
+        def verify_without_extraction(source,destination=None,*args,**kwargs):
+            self.assertIsNone(destination,'direct merge must not extract files to disk')
+            reads.append(Path(source))
+            return read_archive(source,destination,*args,**kwargs)
+        with patch('core.wua_pack',side_effect=AssertionError('recompression forbidden')),patch('core.wua_read_content',side_effect=verify_without_extraction):
             rid=self.s.apply_wua_addons(g,bid,uid,did)
+        self.assertTrue(set(paths)<=set(reads))
+        self.assertGreaterEqual(len(reads),4)
         b=next(b for b in self.s.bundles(g,'original') if b['id']==rid);out=self.s.bundle_files(b)[0]
         result=wua_read_content(out)
         expected={}
