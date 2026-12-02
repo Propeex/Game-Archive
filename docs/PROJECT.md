@@ -233,3 +233,6 @@
 - WUA 분해 오류 `0000000000000000_v0/meta/iconTex.tga` 대응: code/content/meta를 갖춘 0 ID 타이틀 허용, 원래 타이틀 ID는 변경하지 않음. 같은 이름의 중복 파일 노드는 첫 파일을 원래 위치에 추출하고 이후 파일을 고유 임시 이름으로 별도 보존. 재조립 시 원래 파일명/조회 순서 복원 및 각 노드 해시 검증. 중복 디렉터리/파일 충돌과 위험 경로는 차단. 완전히 동일한 데이터 범위 참조 및 인덱스에 포함된 후미 블록 허용. 실제 사용자 WUA는 미확보.
 
 - v0.9.20 배포 완료: 29165fab3cdbd47659cf2917a673705f41643bca. Windows CI 84개 통과(85개 중 독립 교차 검증 1개는 Linux 전용), 공식 ZArchive v0.1.2 Linux 양방향 테스트 1개 통과, ZIP(1,276,030바이트) 및 SHA-256 자산 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46836927274) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.20). 합성 0 ID WUA의 동일 iconTex.tga 노드 분해·수정·재조립, 원본/중복 데이터 해시 보존 및 중복 파일 삭제 거부 검증. 실제 사용자 WUA 및 Cemu 구동 미검증.
+
+## v0.9.21
+- BPS1 (.bps) 한글패치 지원: 등록/읽기 전용 분석/한글판 생성의 IPS·BPS·Xdelta 선택 목록에 통합. BPS 원본 크기와 원본·결과·패치 CRC32 필수 검증, 4가지 명령 및 가변 정수 처리, 겹치는 TargetCopy를 제한된 메모리로 처리. 오류/불일치 결과는 등록하지 않고 임시 파일 삭제, 기존 원본 보존. 3DS 내부 code.bps/ RomFS·ExeFS 패치는 전체 ROM 자동 적용 후보에서 제외하고 수동 처리 유지. 별도 프로그램 설치 불필요.

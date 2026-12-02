@@ -163,6 +163,70 @@ class Tests(unittest.TestCase):
         subprocess.run([exe,str(rebuilt),str(checked)],check=True,capture_output=True)
         self.assertEqual(result['manifest'],{p.relative_to(checked).parts:digest(p) for p in checked.rglob('*') if p.is_file()})
         self.assertEqual(result['dirs'],{p.relative_to(checked).parts for p in checked.rglob('*') if p.is_dir()})
+    def bps_number(self,n):
+        # Independent fixture encoder based on the BPS specification.
+        data=bytearray()
+        while True:
+            low=n&127;n>>=7
+            if not n:data.append(low|128);return bytes(data)
+            data.append(low);n-=1
+    def bps_fixture(self,source,target,commands,metadata=b''):
+        import struct
+        b=b'BPS1'+self.bps_number(len(source))+self.bps_number(len(target))+self.bps_number(len(metadata))+metadata+commands
+        b+=struct.pack('<II',zlib.crc32(source),zlib.crc32(target))
+        return b+struct.pack('<I',zlib.crc32(b))
+    def test_bps_all_actions_and_registration(self):
+        source=b'abcdef'+bytes(range(256));prefix=b'abXYZefbcXYZefbcX'
+        target=prefix+(prefix*16)[:260]
+        n=self.bps_number
+        commands=n(4)+n(9)+b'XYZ'+n(6)+n(8)+n(6)+n(11)+n(31)+n(4)+n((259<<2)|3)+n(21)
+        self.src.write_bytes(source);p=self.base/'translation.BPS'
+        p.write_bytes(self.bps_fixture(source,target,commands,b'M'*130))
+        self.s.import_bundle(self.game,'original',[self.src],'일본')
+        self.s.import_bundle(self.game,'patch',[p]);bundle=self.s.bundles(self.game,'patch')[0]
+        self.assertIn('BPS · 바이너리 패치 후보',self.s.patch_analysis(bundle)[0])
+        self.assertTrue(self.s.state(self.game)['patch_ready'])
+        managed=self.s.binary_patches(self.game);self.assertEqual(len(managed),1)
+        out=self.base/'translated.gba'
+        original=self.s.bundle_files(self.s.bundles(self.game,'original')[0])[0]
+        patch_file(original,managed[0],out,{'crc32':f'{zlib.crc32(target):08x}'})
+        self.assertEqual(out.read_bytes(),target);self.assertEqual(original.read_bytes(),source)
+        self.s.import_bundle(self.game,'korean',[out])
+        self.assertEqual(self.s.bundle_files(self.s.bundles(self.game,'korean')[0])[0].read_bytes(),target)
+        self.assertEqual(self.s.collect(self.game),2)
+    def test_bps_crc_and_malformed_rejected(self):
+        import struct
+        n=self.bps_number;source=self.src.read_bytes();target=b'abcdef'
+        valid=self.bps_fixture(source,target,n((len(target)-1)<<2))
+        p=self.base/'patch.bps';out=self.base/'out.gba'
+        wrong=self.base/'wrong.gba';wrong.write_bytes(b'ABCDEF')
+        p.write_bytes(valid)
+        with self.assertRaisesRegex(ValueError,'원본 CRC32'):patch_file(wrong,p,out)
+        short=self.base/'short.gba';short.write_bytes(b'x')
+        with self.assertRaisesRegex(ValueError,'원본 크기'):patch_file(short,p,out)
+        self.assertFalse(out.exists())
+        broken=bytearray(valid);broken[-1]^=1;p.write_bytes(broken)
+        with self.assertRaisesRegex(ValueError,'패치 CRC32'):patch_file(self.src,p,out)
+        bad_target=bytearray(valid);bad_target[-8]^=1;bad_target[-4:]=struct.pack('<I',zlib.crc32(bad_target[:-4]));p.write_bytes(bad_target)
+        with self.assertRaisesRegex(ValueError,'결과 CRC32'):patch_file(self.src,p,out)
+        for commands in (n(3)+n(0),n(25)+b'a',n(26)+n(200),b'\x00'*12,n(20)+n(0)):
+            p.write_bytes(self.bps_fixture(source,target,commands))
+            with self.assertRaises(ValueError):patch_file(self.src,p,out)
+            self.assertFalse(out.exists())
+        p.write_bytes(valid)
+        with self.assertRaisesRegex(ValueError,'해시 불일치'):patch_file(self.src,p,out,{'crc32':'00000000'})
+        self.assertFalse(out.exists());self.assertEqual(self.src.read_bytes(),source)
+        out.write_bytes(b'keep')
+        with self.assertRaises(FileExistsError):patch_file(self.src,p,out)
+        self.assertEqual(out.read_bytes(),b'keep')
+    def test_bps_large_overlap_and_internal_3ds(self):
+        n=self.bps_number;target=b'Z'*(1024*1024+123);p=self.base/'large.bps';out=self.base/'out.gba'
+        p.write_bytes(self.bps_fixture(self.src.read_bytes(),target,n(1)+b'Z'+n(((len(target)-2)<<2)|3)+n(0)))
+        patch_file(self.src,p,out);self.assertEqual(out.read_bytes(),target)
+        g=self.s.create('game','3DS',self.series,2013,'3DS');internal=self.base/'code.bps';internal.write_bytes(p.read_bytes())
+        self.s.import_bundle(g,'patch',[internal])
+        self.assertEqual(self.s.binary_patches(g),[])
+        self.assertEqual(self.s.bundle_files(self.s.bundles(g,'patch')[0])[0].name,'code.bps')
     def test_hierarchy(self):
         v=self.s.create('version','리메이크',self.game,2010,'NDS');self.s.update(v,recommended=1);self.s.update(self.game,recommended=1);self.assertFalse(self.s.get(v)['recommended']);sub=self.s.create('subseries','하위',self.series);self.s.move(self.game,sub);self.assertTrue(self.s.path(v).exists());self.assertEqual(self.s.get(self.game)['parent'],sub)
         with self.assertRaises(ValueError):self.s.move(sub,sub)

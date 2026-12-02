@@ -500,3 +500,5 @@ WUA/ZArchive v1 형식 참고: https://github.com/Exzap/ZArchive/tree/v0.1.2 (MI
 권장 보관 형식: https://dolphin-emu.org/docs/faq/ (RVZ 무손실, WBFS/CISO 정보 손실), https://cemu.info/faq.html (WUA), https://docs.libretro.com/guides/disc-images/ (BIN/CUE, CHD, M3U), https://pcsx2.net/blog/2024/pcsx2-2-release/ (ISO/CHD), https://www.ppsspp.org/docs/getting-started/dumping-games/ (ISO/CSO/CHD). 공식 ZArchive 소스 교차 검증: d2c717730092c7bf8cbb033b12fd4001b7c4d932.
 
 Cemu WUA 경로 처리: https://github.com/cemu-project/Cemu/blob/main/src/Cafe/TitleList/TitleInfo.cpp 및 src/Cafe/Filesystem/fscDeviceWua.cpp. 0 ID 폴더 실사용 사례: https://github.com/cemu-project/Cemu/issues/2109. Exzap ZArchive v0.1.2 reader LookUp 첫 일치 노드 규칙 참조.
+
+BPS1 명세 (byuu, public domain): https://github.com/bates64/flips/blob/master/bps_spec.md. 자체 스트리밍 디코더, 세 CRC32와 범위 검사. 외부 패처 배포 없음.

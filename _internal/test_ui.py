@@ -15,6 +15,22 @@ class UITests(unittest.TestCase):
         from PySide6.QtCore import QCoreApplication,QEvent
         self.w.lastsig=();self.w.timer.stop();self.w.close();self.w.deleteLater()
         QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete);self.app.processEvents();self.t.cleanup()
+    def test_bps_patch_dialog(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QDialog,QComboBox
+        series=self.s.create('series','BPS');g=self.s.create('game','게임',series,2004,'GBA')
+        root=Path(self.t.name);src=root/'test.gba';src.write_bytes(b'abc')
+        pat=root/'translation.bps';pat.write_bytes(b'BPS1fixture')
+        self.s.import_bundle(g,'original',[src],'일본');self.s.import_bundle(g,'patch',[pat]);self.w.refresh(g)
+        self.assertTrue(any(b.text()=='한글판 생성' for b in self.w.findChildren(QPushButton)))
+        def inspect(d):
+            combos=d.findChildren(QComboBox)
+            self.assertTrue(any(c.itemText(i).endswith('.bps') for c in combos for i in range(c.count())))
+            self.assertTrue(any('CRC32를 자동 검증' in l.text() for l in d.findChildren(QLabel)))
+            return QDialog.DialogCode.Rejected
+        with patch.object(QDialog,'exec',inspect):self.w.patch(g)
+        self.assertFalse(self.s.bundles(g,'korean'))
     def test_tree_collapsed_start_and_passive_refresh(self):
         series=self.s.create('series','시리즈')
         sub=self.s.create('subseries','세부 시리즈',series)

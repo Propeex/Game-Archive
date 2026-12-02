@@ -594,7 +594,7 @@ class Main(QMainWindow):
         self.set_slot_tab(id,'dlc');self.run(lambda s:s.decrypt_dlc(id,b['id'],keys),'DLC 복호화 및 검증 중…')
     def patch_3ds(self,id):
         sources=[p for b in self.store.patch_sources(id) for p in self.store.bundle_files(b) if p.suffix.lower()=='.cia']
-        if not sources:return self.error('내부 파일 교체는 CIA 수동 분해만 지원합니다. IPS/Xdelta는 전체 ROM 패치 방식을 이용하세요.')
+        if not sources:return self.error('내부 파일 교체는 CIA 수동 분해만 지원합니다. IPS/BPS/Xdelta는 전체 ROM 패치 방식을 이용하세요.')
         d,f=form_dialog(self,'3DS 수동 한글판 생성');a=QComboBox()
         for p in sources:a.addItem(p.name,str(p))
         f.addRow('원본 CIA',a)
@@ -617,8 +617,8 @@ class Main(QMainWindow):
         if self.manual_session:return self.show_manual_cia()
         sources=self.store.wua_sources(id)
         if not sources:return self.error('원본 보관함에 WUA 파일을 등록하세요.')
-        if any(p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff') for b in self.store.active_patches(id) for p in self.store.bundle_files(b)):
-            mode=pick(self,'Wii U 한글판 생성','패치 방식 선택',['WUA 분해 / 수동 적용','IPS/Xdelta (전체 WUA)'])
+        if self.store.binary_patches(id):
+            mode=pick(self,'Wii U 한글판 생성','패치 방식 선택',['WUA 분해 / 수동 적용','IPS/BPS/Xdelta (전체 WUA)'])
             if not mode:return
             if mode.startswith('IPS'):return self.patch(id,wua_binary=True)
         d,f=form_dialog(self,'Wii U 한글판 생성');d.resize(590,240)
@@ -719,23 +719,26 @@ class Main(QMainWindow):
         if self.store.get(id)['platform']=='3DS':
             if any(p.suffix.lower()=='.cia' for b in self.store.patch_sources(id) for p in self.store.bundle_files(b)):
                 files=[p for bundle in self.store.active_patches(id) for p in self.store.bundle_files(bundle)]
-                if not files or any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in files):return self.patch_3ds(id)
-                mode=pick(self,'3DS 패치 방식','패치 방식 선택',['CIA 분해 / 내부 파일 교체','IPS/Xdelta (전체 ROM)'])
+                binary_files=self.store.binary_patches(id)
+                if not binary_files:return self.patch_3ds(id)
+                mode=pick(self,'3DS 패치 방식','패치 방식 선택',['CIA 분해 / 내부 파일 교체','IPS/BPS/Xdelta (전체 ROM)'])
                 if not mode:return
                 if mode.startswith('CIA'):return self.patch_3ds(id)
             files=[p for bundle in self.store.active_patches(id) for p in self.store.bundle_files(bundle)]
-            binary=any(p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in files)
-            overlay=any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in files)
+            binary_files=self.store.binary_patches(id)
+            binary=bool(binary_files)
+            overlay=any(p not in binary_files for p in files)
             if overlay and binary:
-                mode=pick(self,'3DS 패치 방식','패치 방식 선택',['내부 파일 교체 (RomFS/ExeFS)','IPS/Xdelta (전체 ROM)'])
+                mode=pick(self,'3DS 패치 방식','패치 방식 선택',['내부 파일 교체 (RomFS/ExeFS)','IPS/BPS/Xdelta (전체 ROM)'])
                 if not mode:return
                 if mode.startswith('내부'):return self.patch_3ds(id)
             elif overlay:return self.patch_3ds(id)
-        sources=[p for b in (self.store.wua_sources(id) if wua_binary else self.store.patch_sources(id)) for p in self.store.bundle_files(b) if p.suffix.lower() not in ('.cue','.m3u','.m3u8','.gdi','.ccd','.sub','.zip','.7z','.rar')];patches=[p for b in self.store.active_patches(id) for p in self.store.bundle_files(b) if p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff')]
-        if not sources or not patches:return self.error('단일 파일 원본 및 IPS/Xdelta 패치가 필요합니다. 다중 파일 게임 패치는 지원하지 않습니다.')
+        sources=[p for b in (self.store.wua_sources(id) if wua_binary else self.store.patch_sources(id)) for p in self.store.bundle_files(b) if p.suffix.lower() not in ('.cue','.m3u','.m3u8','.gdi','.ccd','.sub','.zip','.7z','.rar')];patches=self.store.binary_patches(id)
+        if not sources or not patches:return self.error('단일 파일 원본 및 IPS/BPS/Xdelta 패치가 필요합니다. 다중 파일 게임 패치는 지원하지 않습니다.')
         d,f=form_dialog(self,'한글판 생성');a=QComboBox();b=QComboBox()
         for p in sources:a.addItem(p.name,str(p))
         for p in patches:b.addItem(p.name,str(p))
+        note=QLabel('BPS는 패치에 기록된 원본 크기 및 원본·결과·패치 CRC32를 자동 검증합니다.');note.setWordWrap(True);f.addRow(note)
         d.resize(680,410);f.addRow('원본',a);source_fields={};result_fields={}
         for key in HASH_LENGTHS:
             source_fields[key]=QLineEdit();source_fields[key].setReadOnly(True);f.addRow('원본 '+key.upper(),source_fields[key])
@@ -754,7 +757,7 @@ class Main(QMainWindow):
         except ValueError as e:return self.error(e)
         def task(s):
             with tempfile.TemporaryDirectory() as t:
-                out=Path(t)/('output'+src.suffix);patch_file(src,pat,out,expected)
+                out=Path(t)/('output'+src.suffix);patch_file(src,pat,out,expected,getattr(s,'progress',None))
                 if wua_binary:wua_read_content(out,None,getattr(s,'progress',None))
                 s.import_bundle(id,'korean',[out])
         self.set_slot_tab(id,'korean');self.run(task)

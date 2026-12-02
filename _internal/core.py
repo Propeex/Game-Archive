@@ -6,6 +6,7 @@ import zlib, base64, io, zipfile, urllib.request
 from pathlib import Path
 
 HASH_LENGTHS={'md5':32,'crc32':8,'sha256':64}
+BINARY_PATCH_SUFFIXES=('.ips','.bps','.xdelta','.xdelta3','.vcdiff')
 def file_hashes(p):
     md=hashlib.md5(); sha=hashlib.sha256(); crc=0
     with Path(p).open('rb') as f:
@@ -288,7 +289,7 @@ class Store(Archive):
                     self.update(edition['id'],**shared)
     def rename_bundle(self,b,old,new):
         if self.get(b['node'])['platform']=='WIIU' and b['role']=='patch':return
-        if self.get(b['node'])['platform']=='3DS' and b['role']=='patch' and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.rar','.7z') for p in self.bundle_files(b)):return
+        if self.get(b['node'])['platform']=='3DS' and b['role']=='patch' and any(p.name.casefold() in ('code.ips','code.bps') or p.suffix.lower() not in (*BINARY_PATCH_SUFFIXES,'.zip','.rar','.7z') for p in self.bundle_files(b)):return
         root=self.bundle_root(b); files=self.bundle_files(b); manifest=json.loads(b['manifest'])
         if len(regular_files(root))!=len(files) or not files or b['role']=='aux' or any(p.parent!=root for p in files) or self.status(b)!=2:return
         standalone_wua=self.get(b['node'])['platform']=='WIIU' and b['role'] in ('original','korean') and len(files)==1 and files[0].suffix.lower()=='.wua'
@@ -495,9 +496,9 @@ class Store(Archive):
         for path in paths:
             rel=path.relative_to(self.bundle_root(b)).as_posix();names.append(rel)
             suffix=path.suffix.lower()
-            if suffix in ('.ips','.xdelta','.xdelta3','.vcdiff'):
+            if suffix in BINARY_PATCH_SUFFIXES:
                 with path.open('rb') as f:head=f.read(5)
-                types.add('IPS · 바이너리 패치 후보' if suffix=='.ips' and head==b'PATCH' else 'Xdelta · 바이너리 패치 후보' if suffix!='.ips' and head[:3]==b'\xd6\xc3\xc4' else '패치 헤더 불일치 · 수동 확인')
+                types.add('IPS · 바이너리 패치 후보' if suffix=='.ips' and head==b'PATCH' else 'BPS · 바이너리 패치 후보' if suffix=='.bps' and head[:4]==b'BPS1' else 'Xdelta · 바이너리 패치 후보' if suffix not in ('.ips','.bps') and head[:3]==b'\xd6\xc3\xc4' else '패치 헤더 불일치 · 수동 확인')
             elif suffix=='.zip':
                 try:
                     with zipfile.ZipFile(path) as z:
@@ -511,8 +512,16 @@ class Store(Archive):
             if 'rules.txt' in parts or 'graphicpacks' in parts or 'graphicpack' in parts:types.add('Graphic Pack 후보 · 별도 보관/수동 적용')
             if any(x in parts for x in ('romfs','exefs','extractedromfs','extractedexefs')):types.add('3DS 내부 파일 교체 후보 · 수동 적용')
             if any(x in parts for x in ('code','content','meta','aoc')):types.add('Wii U 내부 파일 교체 후보 · 수동 적용')
-            if parts[-1].endswith(('.ips','.xdelta','.xdelta3','.vcdiff')) and name not in [p.relative_to(self.bundle_root(b)).as_posix() for p in paths]:types.add('압축 내부 바이너리 패치 후보 · 수동 확인')
+            if parts[-1].endswith(BINARY_PATCH_SUFFIXES) and name not in [p.relative_to(self.bundle_root(b)).as_posix() for p in paths]:types.add('압축 내부 바이너리 패치 후보 · 수동 확인')
         return sorted(types) or ['알 수 없는 패치 형식 · 수동 확인'],names[:100]
+    def binary_patches(self,id):
+        code=self.get(id)['platform'];result=[]
+        for b in self.active_patches(id):
+            for p in self.bundle_files(b):
+                if p.suffix.lower() not in BINARY_PATCH_SUFFIXES:continue
+                if code=='3DS' and (p.name.casefold() in ('code.ips','code.bps') or any(x.casefold() in ('romfs','exefs','extractedromfs','extractedexefs') for x in p.relative_to(self.bundle_root(b)).parts[:-1])):continue
+                result.append(p)
+        return result
     def active_patches(self,id):
         return [b for b in self.bundles(id,'patch') if not self.is_archive_only(b) and self.status(b)==2]
     def state(self,id):
@@ -567,7 +576,7 @@ class Store(Archive):
         bid=uuid.uuid4().hex; root=self.role_path(id,role)/bid; root.mkdir(parents=True,exist_ok=False)
         base=canonical_name(row['name'],role,region,applied_update is not None)
         # Single files rename except fixed-name systems. Complex sets preserve exact names/paths to avoid broken references.
-        mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and not (code=='WIIU' and role=='patch') and not (code=='3DS' and role=='patch' and src.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.7z','.rar')) and (role=='patch' or not pinfo.get('keep') or (code=='WIIU' and role in ('original','korean') and src.suffix.lower()=='.wua' and len(k.parts)==1)) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
+        mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and not (code=='WIIU' and role=='patch') and not (code=='3DS' and role=='patch' and (src.name.casefold() in ('code.ips','code.bps') or len(k.parts)>1 or src.suffix.lower() not in (*BINARY_PATCH_SUFFIXES,'.zip','.7z','.rar'))) and (role=='patch' or not pinfo.get('keep') or (code=='WIIU' and role in ('original','korean') and src.suffix.lower()=='.wua' and len(k.parts)==1)) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
         # Flat CUE/M3U/CCD groups can be renamed safely when all internal references are rewritten.
         simple=not pinfo.get('keep') and role in ('original','korean') and len(plan)>1 and all(len(k.parts)==1 for k in plan) and not any(k.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi','.zip','.7z','.rar') for k in plan)
         if simple:
@@ -1129,7 +1138,101 @@ def xdelta_engine():
         if not cmd:raise ValueError('개발 환경에 Xdelta가 없습니다. 공식 Windows 릴리스에는 내장되어 있습니다.')
         yield cmd
 
-def patch_file(source,patch,out,expected=''):
+
+# BPS1: byuu's public-domain Beat Patch System specification.
+# Stream the source and target in bounded chunks; validate all three CRC32s.
+def bps_apply(source,patch,out,progress=None):
+    import struct
+    source,patch,out=map(Path,(source,patch,out))
+    limit=128*1024**3;chunk_size=1024*1024
+    created=False
+    try:
+        with patch.open('rb') as p,source.open('rb') as s:
+            size=os.fstat(p.fileno()).st_size
+            if size<19 or p.read(4)!=b'BPS1':raise ValueError('BPS 헤더 오류')
+            end=size-12;p.seek(end)
+            source_crc,target_crc,patch_crc=struct.unpack('<III',p.read(12))
+            def crc_prefix(stream,length,stage):
+                stream.seek(0);crc=0;done=0;last=0
+                report_progress(progress,stage,0,length)
+                while done<length:
+                    data=stream.read(min(chunk_size,length-done))
+                    if not data:raise ValueError('BPS 검사 중 파일이 잘렸습니다.')
+                    crc=zlib.crc32(data,crc);done+=len(data)
+                    if time.monotonic()-last>=0.25:
+                        report_progress(progress,stage,done,length);last=time.monotonic()
+                report_progress(progress,stage,length,length)
+                return crc&0xffffffff
+            if crc_prefix(p,size-4,'BPS 패치 CRC32 검사')!=patch_crc:raise ValueError('BPS 패치 CRC32 불일치')
+            p.seek(4)
+            def read(n):
+                if n<0 or n>end-p.tell():raise ValueError('BPS 명령 또는 메타데이터 잘림')
+                data=p.read(n)
+                if len(data)!=n:raise ValueError('BPS 데이터 잘림')
+                return data
+            def number():
+                value=0;shift=1
+                for _ in range(10):
+                    byte=read(1)[0];value+=(byte&127)*shift
+                    if value>0xffffffffffffffff:raise ValueError('BPS 정수 범위 초과')
+                    if byte&128:return value
+                    shift<<=7;value+=shift
+                raise ValueError('BPS 가변 정수 오류')
+            def signed():
+                value=number()
+                return -(value>>1) if value&1 else value>>1
+            source_size,target_size,metadata_size=number(),number(),number()
+            if source_size!=os.fstat(s.fileno()).st_size:raise ValueError('BPS 원본 크기 불일치')
+            if target_size>limit:raise ValueError('BPS 결과 크기 제한 초과')
+            if metadata_size>end-p.tell():raise ValueError('BPS 메타데이터 잘림')
+            p.seek(metadata_size,1)
+            if crc_prefix(s,source_size,'BPS 원본 CRC32 검사')!=source_crc:raise ValueError('BPS 원본 CRC32 불일치: 패치에 맞는 원본 ROM을 선택하세요.')
+            if shutil.disk_usage(out.parent).free<target_size:raise ValueError('BPS 결과 저장 공간 부족')
+            pos=0;source_rel=0;target_rel=0;crc=0;last=0
+            with out.open('x+b') as target:
+                created=True
+                def emit(data):
+                    nonlocal pos,crc,last
+                    target.seek(pos);target.write(data);pos+=len(data)
+                    crc=zlib.crc32(data,crc)
+                    if time.monotonic()-last>=0.25:
+                        report_progress(progress,'BPS 패치 적용',pos,target_size);last=time.monotonic()
+                def source_copy(offset,length):
+                    if offset<0 or offset+length>source_size:raise ValueError('BPS 원본 참조 범위 오류')
+                    s.seek(offset)
+                    while length:
+                        n=min(length,chunk_size);data=s.read(n)
+                        if len(data)!=n:raise ValueError('BPS 원본 데이터 잘림')
+                        emit(data);length-=n
+                report_progress(progress,'BPS 패치 적용',0,target_size)
+                while p.tell()<end:
+                    command=number();action=command&3;length=(command>>2)+1
+                    if length>target_size-pos:raise ValueError('BPS 결과 범위 초과')
+                    if action==0:source_copy(pos,length)
+                    elif action==1:
+                        while length:
+                            n=min(length,chunk_size);emit(read(n));length-=n
+                    elif action==2:
+                        source_rel+=signed();source_copy(source_rel,length);source_rel+=length
+                    else:
+                        target_rel+=signed()
+                        if not 0<=target_rel<pos:raise ValueError('BPS 결과 참조 범위 오류')
+                        # TargetCopy may overlap its own output, repeating bytes.
+                        while length:
+                            n=min(length,chunk_size);distance=pos-target_rel
+                            available=min(n,distance)
+                            target.seek(target_rel);seed=target.read(available)
+                            if len(seed)!=available:raise ValueError('BPS 결과 데이터 잘림')
+                            data=seed if available==n else (seed*((n+available-1)//available))[:n]
+                            emit(data);target_rel+=n;length-=n
+                if pos!=target_size or p.tell()!=end:raise ValueError('BPS 결과 크기 또는 명령 길이 불일치')
+                if crc&0xffffffff!=target_crc:raise ValueError('BPS 결과 CRC32 불일치')
+                report_progress(progress,'BPS 패치 적용',target_size,target_size)
+    except Exception:
+        if created:out.unlink(missing_ok=True)
+        raise
+
+def patch_file(source,patch,out,expected='',progress=None):
     source,patch,out=map(Path,(source,patch,out)); expected=expected_hashes(expected)
     if out.exists():raise FileExistsError(str(out))
     try:
@@ -1155,12 +1258,14 @@ def patch_file(source,patch,out,expected=''):
                         if i+3>len(raw):raise ValueError('IPS RLE 오류')
                         data=raw[i+2:i+3]*int.from_bytes(raw[i:i+2],'big');i+=3
                     f.seek(offset);f.write(data)
+        elif patch.suffix.lower()=='.bps':
+            bps_apply(source,patch,out,progress)
         elif patch.suffix.lower() in ('.xdelta','.xdelta3','.vcdiff'):
             with xdelta_engine() as cmd:
                 env=os.environ.copy();env.pop('XDELTA',None)
                 p=subprocess.run([cmd,'-d','-D','-R','-s',str(source),str(patch),str(out)],capture_output=True,timeout=1800,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),env=env)
             if p.returncode:raise ValueError('Xdelta 적용 실패: '+p.stderr.decode(errors='replace')[-500:])
-        else:raise ValueError('IPS/Xdelta만 지원합니다.')
+        else:raise ValueError('IPS/BPS/Xdelta만 지원합니다.')
         actual=file_hashes(out)
         check_hashes(actual,expected)
         return actual['md5']
