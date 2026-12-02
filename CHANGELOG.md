@@ -1,10 +1,12 @@
 # Changelog
 
-## 0.9.14 — 검증 중
+## 0.9.14 — 2026-12-02 (배포 완료; Windows CI 71개 통과)
+- Windows CI 71개 전체 통과, ZIP(1,266,269바이트) 및 SHA-256 자산 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46821058611) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.14). 초기 실패에서 편집 창 sqlite3.Row 처리, Qt 위젯 분리 후 참조 오류 및 오래된 상세 탭 잔류를 수정. 합성 파일 및 Qt offscreen으로 기종별 보관, 수집 완료 자동 추천, 탭 분리, 기종 제거·재추가와 화면 정리 검증. 실제 사용자 DB, 네이티브 Windows UI 및 대규모 라이브러리 실측은 미검증.
 - 한 작품에 여러 기종을 지정. 발매일/이름/관련 관계와 추천은 작품 공통, 기종별 원본·한글판·패치·BIOS·수집 상태·ROM 면제·휴지통은 분리. 기종은 세대순으로 정렬하고 2개 이상이면 상세 화면을 세로로 균등 분할(필요 시 스크롤). 기존 기종과 파일 경로는 보존하며 파일이 남아 있는 기종 제거는 차단.
 - 자동 추천은 관련 작품이 없고 모든 활성 기종의 수집이 완료된 경우에만 표시. 기존 수동 추천 유지.
 
-## 0.9.13 — 배포 완료
+## 0.9.13 — 2026-12-02 (배포 완료; Windows CI 67개 통과)
+- Windows CI 67개 통과, ZIP(1,263,696바이트) 및 SHA-256 자산 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46818648366) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.13). NSW/NSW2 DB 변환 및 GUI 표기 테스트 통과.
 - 닌텐도 스위치와 스위치 2의 표준 표시/저장 코드를 NSW·NSW2에서 NS·NS2로 변경. 기존 DB 및 가져온 DB의 게임/관련작품 코드는 백업 후 자동 변환. 게임 ID, 파일 경로, 해시, 추천, ROM 면제 및 기종별 파일 형식 정책 보존. 기존 NSW/NSW2 검색 및 입력 호환 유지. 미지원 BIOS 자료는 이동하거나 삭제하지 않음.
 
 ## 0.9.12 — 2026-12-02 (배포 완료; Windows CI 65개 통과)
