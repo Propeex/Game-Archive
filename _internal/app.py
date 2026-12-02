@@ -5,7 +5,7 @@ from PySide6.QtGui import QDrag,QColor,QIcon,QIntValidator,QDesktopServices
 from PySide6.QtWidgets import *
 from core import *
 import updater
-from platforms import PLATFORMS,BIOS,BIOS_ZIP,OPTIONAL,label,search,SOURCES,bios_supported
+from platforms import PLATFORMS,BIOS,BIOS_ZIP,OPTIONAL,label,search,SOURCES,bios_supported,canonical_platform
 ROOT=Path(sys.executable).parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent.parent
 USER=int(Qt.ItemDataRole.UserRole)
 COPY=Qt.DropAction.CopyAction
@@ -60,6 +60,7 @@ class Editor(QDialog):
                 datetime.date(y,m,d)
             except ValueError:return QMessageBox.warning(self,'발매일','올바른 연도, 월, 일을 입력하세요. 일은 월과 함께 입력하세요.')
             t=self.platform.text().strip();code=self.alias_map.get(t)
+            if not code and canonical_platform(t) in PLATFORMS:code=canonical_platform(t)
             if not code:
                 matches=[c for c in PLATFORMS if t.casefold() in (c.casefold(),label(c).casefold(),PLATFORMS[c]['ko'].casefold())];code=matches[0] if len(matches)==1 else None
             if not code:return QMessageBox.warning(self,'기종','목록에서 기종을 선택하세요.')

@@ -42,6 +42,16 @@ class UITests(unittest.TestCase):
         self.assertTrue(any(x.text()=='연결된 원작' for x in self.w.findChildren(QLabel)))
         self.assertTrue(any(x.text()=='관련 작품' for x in self.w.findChildren(QLabel)))
         self.assertTrue(any('추천 버전' in x.text() and x.isVisibleTo(self.w) for x in self.w.findChildren(QPushButton)))
+    def test_switch_platform_labels(self):
+        series=self.s.create('series','스위치');g=self.s.create('game','게임',series,2025,'NSW2')
+        self.w.refresh(g)
+        self.assertIn('NS2',self.w.tree.currentItem().text(0))
+        self.assertNotIn('NSW2',self.w.tree.currentItem().text(0))
+        editor=Editor(self.w,'game',self.s.get(g))
+        self.assertEqual(editor.platform.text(),'닌텐도 스위치 2 (NS2)')
+        editor.platform.setText('NSW2');editor.validate()
+        self.assertEqual(editor.values()['platform'],'NS2')
+        self.assertNotIn('닌텐도 스위치 (NSW)',editor.alias_map)
     def test_date_editor(self):
         series=self.s.create('series','시리즈');g=self.s.create('game','원작',series,1991,'NES');self.s.update(g,month=11,day=1,date_precision=2);e=Editor(self.w,'game',self.s.get(g));self.assertEqual(e.month.text(),'11');self.assertEqual(e.day.text(),'');self.w.refresh(g);self.assertTrue(any('1991.11.XX' in x.text() for x in self.w.findChildren(QLabel)))
     def test_recommendations_and_editor(self):
@@ -118,7 +128,7 @@ class UITests(unittest.TestCase):
     def test_bios_tab_visibility(self):
         from PySide6.QtWidgets import QTabWidget
         series=self.s.create('series','BIOS 테스트')
-        for code,visible in [('3DS',False),('NSW',False),('NES',False),('PS2',True),('GC',True),('CDI',True)]:
+        for code,visible in [('3DS',False),('NS',False),('NS2',False),('NES',False),('PS2',True),('GC',True),('CDI',True)]:
             g=self.s.create('game',code,series,2000,code);self.w.refresh(g)
             self.app.processEvents()
             tabs=self.w.findChildren(QTabWidget)

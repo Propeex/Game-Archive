@@ -69,3 +69,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.11: korean_update 역할은 3DS 선택형 보관함, 일반 update 및 korean과 별도. CIA 업데이트 형식 검증, 수집 상태 및 휴지통 지원. 일반 업데이트 병합 동작은 그대로 유지.
 
 - v0.9.12: `related`의 version은 `game` 또는 `version`을 참조할 수 있다. 독립 원작은 기존 `game` 종류와 별칭을 사용하고 별칭은 하위 트리를 반복하지 않는다. `promote_version`은 기존 version의 ID와 연결을 유지하고 물리 폴더만 같은 시리즈로 이동한다. 순환 관계 금지, 원작별 추천 독립 유지.
+
+- v0.9.13: `NS`/`NS2`가 canonical 기종 코드. `NSW`/`NSW2`는 입력 및 검색 호환 별칭만 유지. `Store.upgrade`에서 백업 후 nodes의 기존 코드를 변환. 지원하지 않는 BIOS 자료 및 파일 경로 변경 금지.

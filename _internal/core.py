@@ -1,5 +1,5 @@
 from legacy import *
-from platforms import PLATFORMS, BIOS, OPTIONAL, ALL_REQUIRED, BIOS_ZIP, bios_supported
+from platforms import PLATFORMS, BIOS, OPTIONAL, ALL_REQUIRED, BIOS_ZIP, bios_supported, canonical_platform
 import hashlib, datetime, tempfile, subprocess, json, time, shlex
 from contextlib import closing, contextmanager
 import zlib, base64, io, zipfile, urllib.request
@@ -79,9 +79,12 @@ class Store(Archive):
         cols={x[1] for x in self.db.execute('PRAGMA table_info(nodes)')}
         rec_cols=self.db.execute('PRAGMA table_info(recommendations)').fetchall()
         old_rec=bool(rec_cols) and sum(bool(x[5]) for x in rec_cols)==1
-        needs_upgrade=not {'month','day','date_precision','rom_required'}<=cols or old_rec
+        legacy_switch=bool(self.db.execute("SELECT 1 FROM nodes WHERE kind IN ('game','version') AND UPPER(TRIM(platform)) IN ('NSW','NSW2') LIMIT 1").fetchone())
+        needs_upgrade=not {'month','day','date_precision','rom_required'}<=cols or old_rec or legacy_switch
         if needs_upgrade and self.db.execute('SELECT 1 FROM nodes LIMIT 1').fetchone():self.backup()
         with self.db:
+            if legacy_switch:
+                self.db.execute("UPDATE nodes SET platform=CASE UPPER(TRIM(platform)) WHEN 'NSW' THEN 'NS' WHEN 'NSW2' THEN 'NS2' END WHERE kind IN ('game','version') AND UPPER(TRIM(platform)) IN ('NSW','NSW2')")
             if 'rom_required' not in cols:
                 self.db.execute('ALTER TABLE nodes ADD COLUMN rom_required INTEGER NOT NULL DEFAULT 1')
                 self.db.execute("UPDATE nodes SET rom_required=0 WHERE platform='PC'")
@@ -205,12 +208,13 @@ class Store(Archive):
                     if '\\' in k or ':' in k or Path(k).is_absolute() or '..' in PurePosixPath(k).parts: raise ValueError('잘못된 파일 경로')
             self.backup(); src.backup(self.db)
             self.db.execute('CREATE TABLE IF NOT EXISTS source_hashes(bundle TEXT PRIMARY KEY REFERENCES bundles(id) ON DELETE CASCADE, hashes TEXT NOT NULL)'); self.db.commit(); self.upgrade()
-    def create(self,*a,**kw):
-        id=super().create(*a,**kw)
+    def create(self,kind,name,parent=None,year=None,platform=''):
+        id=super().create(kind,name,parent,year,canonical_platform(platform))
         if self.get(id)['kind'] in GAME_KINDS: self.update(id,rom_required=self.get(id)['platform']!='PC')
         if self.get(id)['kind']=='version':self.link(self.get(id)['parent'],id)
         return id
     def update(self,id,**values):
+        if 'platform' in values:values['platform']=canonical_platform(values['platform'])
         old=self.get(id); precision=values.pop('date_precision',3 if 'day' in values else 2 if 'month' in values else old['date_precision']); month=values.pop('month',old['month']); day=values.pop('day',old['day']); rec=values.pop('recommended',None); required=bool(values.pop('rom_required',old['rom_required'])) and values.get('platform',old['platform'])!='PC'
         if old['kind'] in GAME_KINDS:datetime.date(values.get('year',old['year']),month,day)
         super().update(id,**values)

@@ -8,8 +8,8 @@ N64|닌텐도 64|Nintendo 64|n64 z64 v64|0
 GC|게임큐브|GameCube GCN NGC|iso gcm rvz gcz ciso tgc|0
 WII|위|Nintendo Wii|iso wbfs rvz gcz wad|0
 WIIU|위 유|Nintendo Wii U|wua wux wud rpx app|1
-NSW|닌텐도 스위치|Nintendo Switch|xci nsp nsz xcz nro|0
-NSW2|닌텐도 스위치 2|Nintendo Switch 2|xci nsp|1
+NS|닌텐도 스위치|Nintendo Switch NSW|xci nsp nsz xcz nro|0
+NS2|닌텐도 스위치 2|Nintendo Switch 2 NSW2|xci nsp|1
 GB|게임보이|Game Boy|gb|0
 GBC|게임보이 컬러|Game Boy Color|gb gbc|0
 GBA|게임보이 어드밴스|Game Boy Advance|gba agb|0
@@ -369,9 +369,16 @@ SOURCES={
 def bios_supported(code):
     return any(h for _,h in BIOS.get(code,[])) or bool(BIOS_ZIP.get(code))
 
+PLATFORM_ALIASES={'NSW':'NS','NSW2':'NS2'}
+
+def canonical_platform(code):
+    return PLATFORM_ALIASES.get(code.strip().upper(),code)
+
 def label(code):
+    code=canonical_platform(code)
     return f"{PLATFORMS[code]['ko']} ({code})" if code in PLATFORMS else code
 
 def search(code):
+    code=canonical_platform(code)
     p=PLATFORMS.get(code,{})
     return ' '.join((code,p.get('ko',''),p.get('alias',''))).casefold()

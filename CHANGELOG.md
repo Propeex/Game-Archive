@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.13 — 검증 중
+- 닌텐도 스위치와 스위치 2의 표준 표시/저장 코드를 NSW·NSW2에서 NS·NS2로 변경. 기존 DB 및 가져온 DB의 게임/관련작품 코드는 백업 후 자동 변환. 게임 ID, 파일 경로, 해시, 추천, ROM 면제 및 기종별 파일 형식 정책 보존. 기존 NSW/NSW2 검색 및 입력 호환 유지. 미지원 BIOS 자료는 이동하거나 삭제하지 않음.
+
 ## 0.9.12 — 2026-12-02 (배포 완료; Windows CI 65개 통과)
 - Windows CI 65개 통과, ZIP(1,263,326바이트) 및 SHA-256 자산 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46817956336) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.12). 합성 파일 및 Qt offscreen으로 양방향 표시, 독립 추천, 승격/연결 해제/원작 삭제 후 파일 보존 검증. 실제 사용자 DB 및 네이티브 Windows UI는 미검증.
 - 독립 원작인 게임도 같은 최상위 시리즈의 다른 원작에 관련 작품으로 연결 가능. 한 작품 ID와 파일 보관함을 공유하며 독립 원작 위치와 연결된 원작 아래에 표시. 관련 작품 별칭은 중첩하지 않음.

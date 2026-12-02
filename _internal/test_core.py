@@ -49,6 +49,45 @@ class Tests(unittest.TestCase):
         pc=self.s.create('game','PC 게임',self.series,2020,'PC')
         with self.assertRaises(ValueError):self.s.import_bundle(pc,'original',[self.src],'일본')
         self.assertIn('게임보이',search('GBA'));self.assertEqual(guess([self.src.name]),('일본','Rev 1'))
+    def test_switch_platform_alias_migration(self):
+        old=self.s.create('game','스위치',self.series,2017,'NS')
+        new=self.s.create('version','스위치 2',old,2025,'NS2')
+        rom=self.base/'switch.nsp';rom.write_bytes(b'fixture')
+        bid=self.s.import_bundle(old,'original',[rom],'일본')
+        second=self.s.import_bundle(new,'original',[rom],'일본')
+        path=self.s.bundle_files(self.s.bundles(old)[0])[0]
+        path2=self.s.bundle_files(self.s.bundles(new)[0])[0]
+        self.s.set_recommendations(old,[new])
+        self.s.update(new,rom_required=False)
+        with self.s.db:
+            self.s.db.execute("UPDATE nodes SET platform='NSW' WHERE id=?",(old,))
+            self.s.db.execute("UPDATE nodes SET platform='NSW2' WHERE id=?",(new,))
+        backup=self.base/'old.sqlite3';self.s.backup(backup)
+        self.s.db.close();self.s=Store(self.base/'program',self.base/'metadata')
+        self.assertEqual(self.s.get(old)['platform'],'NS')
+        self.assertEqual(self.s.get(new)['platform'],'NS2')
+        self.assertFalse(self.s.get(new)['rom_required'])
+        self.assertEqual(self.s.recommendations(old),{new})
+        self.assertEqual(self.s.bundles(old)[0]['id'],bid)
+        self.assertEqual(self.s.bundles(new)[0]['id'],second)
+        self.assertEqual(self.s.bundle_files(self.s.bundles(old)[0])[0],path)
+        self.assertEqual(self.s.bundle_files(self.s.bundles(new)[0])[0],path2)
+        self.assertEqual(self.s.status(self.s.bundles(old)[0],True),2)
+        self.assertEqual(self.s.status(self.s.bundles(new)[0],True),2)
+        self.s.restore_db(backup)
+        self.assertEqual(self.s.get(new)['platform'],'NS2')
+        self.assertEqual(self.s.get(old)['platform'],'NS')
+        self.assertEqual(self.s.status(self.s.bundles(old)[0],True),2)
+        self.assertNotIn('NSW',PLATFORMS);self.assertNotIn('NSW2',PLATFORMS)
+        self.assertIn('nsw',search('NS'));self.assertIn('nsw2',search('NS2'))
+        self.assertEqual(label('NSW2'),'닌텐도 스위치 2 (NS2)')
+        self.assertTrue(PLATFORMS['NS2']['keep'])
+        self.assertFalse(bios_supported('NS'));self.assertFalse(bios_supported('NS2'))
+        self.assertTrue(list((self.s.data/'Backups').glob('*.sqlite3')))
+        self.s.update(old,platform='NSW')
+        self.assertEqual(self.s.get(old)['platform'],'NS')
+        alias=self.s.create('game','구형 약칭',self.series,2017,'NSW')
+        self.assertEqual(self.s.get(alias)['platform'],'NS')
     def test_bios(self):
         p=self.base/'gba_bios.bin';p.write_bytes(b'not real firmware');
         with self.assertRaises(ValueError):self.s.import_bios('GBA',[p])
@@ -613,7 +652,7 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'무결성'):ctr_builtin_seeddb()
     def test_bios_catalog_and_zip(self):
         from platforms import BIOS_ZIP,bios_supported
-        for code in ('3DS','NSW','NSW2','PS3','WIIU','PC','NES'):
+        for code in ('3DS','NS','NS2','NSW','NSW2','PS3','WIIU','PC','NES'):
             self.assertFalse(bios_supported(code))
         for code in ('PS2','GC','64DD','MSX','INTV','CDI','FM7','TI99','BBC','PC88','FMT','A5200'):
             self.assertTrue(bios_supported(code))
