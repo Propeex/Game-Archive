@@ -241,3 +241,5 @@
 
 ## v0.9.22
 - GC판에서 추출한 N64 ROM(Zelda 시간의 오카리나 GC 등) 예외 등록 지원. `.z64`, `.n64`, `.v64` 및 `.64`는 실제 N64 헤더(세 바이트 순서) 확인 후 GC 원본/한글판으로 보관. 선택한 GC 기종, 파일 확장자 및 원본 바이트를 유지하고 ISO로 변환하지 않음. 기존 IPS/BPS/Xdelta 패치 사용 가능. GC 디스크 이미지 또는 GC 출처를 검증하는 것은 아니며 다른 기종 확장자 규칙은 유지.
+
+- v0.9.22 배포 완료: 7b39759e16a71d02232ff5df843c11f712f6e461. Windows CI 90개 통과(91개 중 독립 교차 검증 1개는 Linux 전용), 공식 ZArchive v0.1.2 Linux 양방향 테스트 1개 통과. ZIP(1,279,211바이트) 및 SHA-256 자산 업로드 확인, 빌드 해시 일치. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46919561823) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.22). GC 추출 N64 ROM 4종 확장자 등록, 원본 바이트 보존, GC 기종 유지, BPS 패치 및 한글판 등록, 잘못된 헤더와 타 기종 등록 거부 검증. 실제 사용자 젤다 GC 추출 파일과 에뮬레이터 구동은 미검증.
