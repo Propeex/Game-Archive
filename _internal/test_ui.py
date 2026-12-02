@@ -31,6 +31,21 @@ class UITests(unittest.TestCase):
             return QDialog.DialogCode.Rejected
         with patch.object(QDialog,'exec',inspect):self.w.patch(g)
         self.assertFalse(self.s.bundles(g,'korean'))
+    def test_wua_addon_ui(self):
+        from pathlib import Path
+        from core import wua_pack
+        series=self.s.create('series','Wii U');g=self.s.create('game','게임',series,2013,'WIIU')
+        root=Path(self.t.name)/'base';base=root/'0005000012345678_v0'
+        for part in ('code','content','meta'):(base/part).mkdir(parents=True)
+        (base/'code'/'game.rpx').write_bytes(b'fixture');(base/'content'/'a').write_bytes(b'a');(base/'meta'/'meta.xml').write_bytes(b'<menu/>')
+        src=Path(self.t.name)/'base.wua';wua_pack(root,src);self.s.import_bundle(g,'original',[src],'일본')
+        d=Path(self.t.name)/'update';(d/'meta').mkdir(parents=True);(d/'content').mkdir()
+        (d/'meta'/'meta.xml').write_text('<menu><title_id>0005000e12345678</title_id><title_version>32</title_version></menu>')
+        (d/'content'/'a').write_bytes(b'update');self.s.import_bundle(g,'update',[d])
+        self.w.refresh(g);self.app.processEvents()
+        self.assertTrue(any(b.text()=='업데이트 / DLC 적용판 생성' for b in self.w.findChildren(QPushButton)))
+        self.assertTrue(any(b.text()=='한글판 생성' for b in self.w.findChildren(QPushButton)))
+        self.assertFalse(any(b.text()=='복호화' for b in self.w.findChildren(QPushButton)))
     def test_tree_collapsed_start_and_passive_refresh(self):
         series=self.s.create('series','시리즈')
         sub=self.s.create('subseries','세부 시리즈',series)

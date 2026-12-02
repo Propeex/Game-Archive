@@ -504,3 +504,5 @@ Cemu WUA 경로 처리: https://github.com/cemu-project/Cemu/blob/main/src/Cafe/
 BPS1 명세 (byuu, public domain): https://github.com/bates64/flips/blob/master/bps_spec.md. 자체 스트리밍 디코더, 세 CRC32와 범위 검사. 외부 패처 배포 없음.
 
 GC판 N64 에뮬레이터: https://github.com/zeldaret/oot-gc ; N64 ROM 추출 사례: https://sethmlarson.dev/extracting-nes-and-n64-from-zelda-collectors-edition ; N64 헤더 및 바이트 순서: https://n64dev.org/romformats.html ; GC 디스크 포맷: https://dolphin-emu.org/docs/faq/.
+
+Wii U 타이틀 정보: https://wiiubrew.org/wiki/Title ; https://wiiubrew.org/wiki/Meta.xml ; https://cemu.cfw.guide/ftp/dumping-updates-and-dlc.html ; Cemu WUA 통합: https://github.com/cemu-project/Cemu/issues/943 ; 3DS 업데이트/DLC 별도 타이틀: https://citra.azahar-emu.org/wiki/user-directory/ .

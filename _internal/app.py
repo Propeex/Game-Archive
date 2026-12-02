@@ -424,7 +424,7 @@ class Main(QMainWindow):
                     analyze=button('분석',lambda checked=False,b=b:self.analyze_patch(b));analyze.setToolTip('파일 구조 및 패치 형식 확인 (읽기 전용)');line.addWidget(analyze)
                     archive=button('▣',lambda checked=False,b=b:self.act(lambda:self.store.set_archive_only(b,not self.store.is_archive_only(b))))
                     archive.setCheckable(True);archive.setChecked(self.store.is_archive_only(b));archive.setToolTip('보관용 해제 (자동 적용 대상)' if archive.isChecked() else '보관용 설정 (한글판 자동 생성 제외)');archive.setObjectName('archiveOnly');line.addWidget(archive)
-                if role=='dlc' and files:
+                if code=='3DS' and role=='dlc' and files:
                     dec=button('복호화',lambda checked=False,b=b:self.decrypt_dlc(id,b));dec.setToolTip('DLC 작업용 사본 생성 (공식 서명 없음)');line.addWidget(dec)
                 if files:
                     h=button('#',lambda checked=False,b=b:self.hash_dialog(b));h.setToolTip('MD5 / CRC32 / SHA-256 조회 및 검사');line.addWidget(h)
@@ -439,12 +439,14 @@ class Main(QMainWindow):
         preferred=self.slot_tabs.get(id,'original') if multiple else self.tab
         tabs.setCurrentIndex(roles.index(preferred) if preferred in roles else 0);tabs.currentChanged.connect(tab_changed);tab_changed(tabs.currentIndex())
         if code=='3DS' and self.store.patch_sources(id,False) and any(self.store.status(b)==2 for b in self.store.bundles(id,'update')):body.addWidget(button('업데이트 적용판 생성',lambda:self.apply_update_rom(id)))
-        if code=='WIIU' and self.store.wua_sources(id):body.addWidget(button('한글판 생성',lambda:self.patch_wua(id)))
+        if code=='WIIU' and self.store.wua_sources(id):
+            if self.store.wua_addons(id,'update') or self.store.wua_addons(id,'dlc'):body.addWidget(button('업데이트 / DLC 적용판 생성',lambda:self.apply_wua_addons(id)))
+            body.addWidget(button('한글판 생성',lambda:self.patch_wua(id)))
         elif code!='WIIU' and (self.store.state(id)['patch_ready'] or (code=='3DS' and not self.store.state(id)['archive_only'] and any(p.suffix.lower()=='.cia' for b in self.store.patch_sources(id) for p in self.store.bundle_files(b)))):body.addWidget(button('한글판 생성',lambda:self.patch(id)))
     def set_slot_tab(self,id,role):
         self.slot_tabs[id]=role;self.tab=role
     def add_tab(self,id):
-        r=self.store.get(id);available=[v for k,v in ROLES.items() if k!='original' and k not in self.store.roles(id) and (r['rom_required'] or k=='aux') and (k not in ('update','korean_update','dlc') or r['platform']=='3DS')]
+        r=self.store.get(id);available=[v for k,v in ROLES.items() if k!='original' and k not in self.store.roles(id) and (r['rom_required'] or k=='aux') and (k not in ('update','korean_update','dlc') or r['platform']=='3DS' or (r['platform']=='WIIU' and k in ('update','dlc')))]
         if not available:return
         v=pick(self,'탭 추가','추가할 보관함',available)
         if v:
@@ -508,6 +510,27 @@ class Main(QMainWindow):
             memo,ok=QInputDialog.getText(self,'파일 메모','구동 관련 파일 메모 (선택)')
             if not ok:return
         self.set_slot_tab(id,role);self.run(lambda s:s.import_bundle(id,role,paths,region,memo), 'GC/Wii RVZ 확인 및 ISO 변환 중…' if self.store.get(id)['platform'] in ('WII','GC') and role in ('original','korean') and any(Path(p).suffix.lower()=='.rvz' for p in paths) else '파일 처리 중…')
+    def apply_wua_addons(self,id):
+        if self.manual_session:return self.show_manual_cia()
+        bases=self.store.wua_sources(id);updates=self.store.wua_addons(id,'update');dlcs=self.store.wua_addons(id,'dlc')
+        if not bases or not (updates or dlcs):return self.error('원본 WUA와 업데이트/DLC가 필요합니다.')
+        d,f=form_dialog(self,'Wii U 업데이트 / DLC 적용');d.resize(640,300)
+        base=QComboBox();update=QComboBox();dlc=QComboBox()
+        for b in bases:base.addItem(self.store.bundle_files(b)[0].name,b['id'])
+        for combo,rows in ((update,updates),(dlc,dlcs)):
+            combo.addItem('적용 안 함',None)
+            for b in rows:
+                combo.addItem(' · '.join(self.store.wua_titles(b))+' · '+(b['memo'] or ROLES[b['role']]),b['id'])
+            combo.setEnabled(bool(rows))
+            if rows:combo.setCurrentIndex(1)
+        f.addRow('원본 WUA',base);f.addRow('업데이트',update);f.addRow('DLC',dlc)
+        note=QLabel('본편/업데이트/DLC를 각각 독립 타이틀로 통합합니다. 이미 포함된 내용은 유지하고 Title ID 및 버전을 검사합니다. 원본과 개별 파일은 그대로 보존합니다.');note.setWordWrap(True);f.addRow(note)
+        ok=d.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok)
+        def changed():ok.setEnabled(bool(update.currentData() or dlc.currentData()))
+        update.currentIndexChanged.connect(changed);dlc.currentIndexChanged.connect(changed);changed()
+        if d.exec()!=QDialog.DialogCode.Accepted:return
+        bid,uid,did=base.currentData(),update.currentData(),dlc.currentData()
+        self.set_slot_tab(id,'original');self.run(lambda s:s.apply_wua_addons(id,bid,uid,did),'Wii U 업데이트/DLC 통합 중…')
     def apply_update_rom(self,id):
         bases=self.store.patch_sources(id,False);updates=[b for b in self.store.bundles(id,'update') if self.store.status(b)==2]
         if not bases or not updates:return
@@ -520,7 +543,7 @@ class Main(QMainWindow):
             u.addItem(p.name+f' · v{v}'+(' · 암호화' if mode!='plain' else ''),b['id'])
         if not u.count():return self.error('지원되는 업데이트 CIA가 없습니다.')
         f.addRow('원본',a);f.addRow('업데이트',u)
-        note=QLabel('본편과 업데이트의 암호화 키는 각각 입력합니다. 원본 파일은 보존됩니다.');note.setWordWrap(True);f.addRow(note)
+        note=QLabel('본편과 업데이트의 암호화 키는 각각 입력합니다. 원본은 보존되고 업데이트 적용판이 별도 생성됩니다. 3DS DLC CIA는 별도 설치 타이틀이므로 본편에 합치지 않습니다.');note.setWordWrap(True);f.addRow(note)
         if d.exec()!=QDialog.DialogCode.Accepted:return
         base,update=a.currentData(),u.currentData()
         basepath=self.store.bundle_files(next(b for b in bases if b['id']==base))[0]
