@@ -163,6 +163,7 @@ class Tests(unittest.TestCase):
         subprocess.run([exe,str(rebuilt),str(checked)],check=True,capture_output=True)
         self.assertEqual(result['manifest'],{p.relative_to(checked).parts:digest(p) for p in checked.rglob('*') if p.is_file()})
         self.assertEqual(result['dirs'],{p.relative_to(checked).parts for p in checked.rglob('*') if p.is_dir()})
+        self.test_wua_direct_merge_preserves_blocks_and_files()
     def bps_number(self,n):
         # Independent fixture encoder based on the BPS specification.
         data=bytearray()
@@ -526,6 +527,58 @@ class Tests(unittest.TestCase):
         with patch('core.wua_read_content',side_effect=ValueError('test readback failure')):
             with self.assertRaisesRegex(ValueError,'test readback'):wua_pack(root,broken,workers=4)
         self.assertFalse(broken.exists())
+    def test_wua_direct_merge_preserves_blocks_and_files(self):
+        from unittest.mock import patch
+        g=self.s.create('game','게임',self.series,2013,'WIIU')
+        root=self.base/'base';base=self.make_wua_decrypted_folder(root/'0005000012345678_v0','0005000012345678',0)
+        (base/'content'/'big').write_bytes(os.urandom(WUA_BLOCK*3+111))
+        (base/'content'/'zero').touch()
+        old=self.make_wua_decrypted_folder(root/'0005000e12345678_v16','0005000e12345678',16,'0005000012345678')
+        (old/'content'/'old-only').write_bytes(b'old'*WUA_BLOCK)
+        src=self.base/'base.wua';wua_pack(root,src)
+        up=self.make_wua_decrypted_folder(self.base/'update','0005000e12345678',32,'0005000012345678')
+        dl=self.make_wua_decrypted_folder(self.base/'dlc','0005000c12345678',1,'0005000012345678')
+        bid=self.s.import_bundle(g,'original',[src],'일본');uid=self.s.import_bundle(g,'update',[up]);did=self.s.import_bundle(g,'dlc',[dl])
+        paths=[self.s.bundle_files(self.s.bundles(g,role)[0])[0] for role in ('original','update','dlc')]
+        before=[digest(p) for p in paths]
+        with patch('core.wua_pack',side_effect=AssertionError('recompression forbidden')):
+            rid=self.s.apply_wua_addons(g,bid,uid,did)
+        b=next(b for b in self.s.bundles(g,'original') if b['id']==rid);out=self.s.bundle_files(b)[0]
+        result=wua_read_content(out)
+        expected={}
+        for title,folder in ((base.name,base),('0005000e12345678_v32',up),('0005000c12345678_v1',dl)):
+            expected.update({(title,*p.relative_to(folder).parts):digest(p) for p in folder.rglob('*') if p.is_file()})
+        self.assertEqual(result['manifest'],expected);self.assertEqual([digest(p) for p in paths],before)
+        # Actual source compressed frames must be reused, including raw frames.
+        def frames(path):
+            with path.open('rb') as f:
+                _,_,blocks,_,_,_=wua_index(f,require_base=False)
+                return {wua_read_exact(f,*block) for block in blocks}
+        self.assertTrue(frames(out)<=set.union(*(frames(p) for p in paths)))
+        self.assertEqual(self.s.status(b,True),2)
+        if os.environ.get('GAMEARCHIVE_TEST_ZARCHIVE'):
+            extracted=self.base/'official-direct'
+            subprocess.run([os.environ['GAMEARCHIVE_TEST_ZARCHIVE'],str(out),str(extracted)],check=True,capture_output=True)
+            self.assertEqual({p.relative_to(extracted).parts:digest(p) for p in extracted.rglob('*') if p.is_file()},expected)
+    def test_read_snapshot_does_not_cache_integrity(self):
+        from unittest.mock import patch
+        self.s.import_bundle(self.game,'original',[self.src],'일본')
+        b=self.s.bundles(self.game,'original')[0];p=self.s.bundle_files(b)[0]
+        with patch.object(self.s,'_status_uncached',wraps=self.s._status_uncached) as count:
+            with self.s.read_snapshot():
+                self.assertEqual(self.s.status(b),2);self.assertEqual(self.s.status(b),2)
+                self.assertEqual(count.call_count,1)
+                p.write_bytes(b'changed')
+                self.assertNotEqual(self.s.status(b,True),2)
+            p.unlink();self.assertEqual(self.s.status(b),0)
+    def test_import_copy_mismatch_rolls_back(self):
+        from unittest.mock import patch
+        real=copy_with_sha256
+        def corrupt(src,dst,*args):
+            h=real(src,dst,*args);dst.write_bytes(b'corrupted');return h
+        with patch('core.copy_with_sha256',side_effect=corrupt):
+            with self.assertRaisesRegex(ValueError,'복사 결과 SHA-256 불일치'):self.s.import_bundle(self.game,'original',[self.src],'일본')
+        self.assertFalse(self.s.bundles(self.game));self.assertFalse(regular_files(self.s.role_path(self.game,'original')))
     def test_hierarchy(self):
         v=self.s.create('version','리메이크',self.game,2010,'NDS');self.s.update(v,recommended=1);self.s.update(self.game,recommended=1);self.assertFalse(self.s.get(v)['recommended']);sub=self.s.create('subseries','하위',self.series);self.s.move(self.game,sub);self.assertTrue(self.s.path(v).exists());self.assertEqual(self.s.get(self.game)['parent'],sub)
         with self.assertRaises(ValueError):self.s.move(sub,sub)

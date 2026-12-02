@@ -232,8 +232,10 @@ class Main(QMainWindow):
             item=it.value();item.setExpanded(item.childCount()>0 and item.data(0,USER) in opened)
             it+=1
     def refresh(self,id=None):
-        if id and self.store.db.execute('SELECT 1 FROM nodes WHERE id=?',(id,)).fetchone():id=self.store.owner(id)
         self.store.prune_missing()
+        with self.store.read_snapshot():self._refresh(id)
+    def _refresh(self,id=None):
+        if id and self.store.db.execute('SELECT 1 FROM nodes WHERE id=?',(id,)).fetchone():id=self.store.owner(id)
         current=self.tree.currentItem();preferred=current.parent().data(0,USER) if current and current.parent() else None
         opened=self.expanded_ids()
         # A passive refresh must never reopen categories, even when all are closed.
@@ -251,6 +253,8 @@ class Main(QMainWindow):
                     if c['id']==id and (found is None or preferred==nid or (preferred is None and c['parent']==nid)):found=z
                 items=[x.takeChild(0) for _ in range(x.childCount())];items.sort(key=lambda item:tuple(self.store.get(item.data(0,USER))[k] for k in ('year','month','day','name')));x.addChildren(items)
             statuses=([status] if game else [])+[v for group in children for v in group];n=2 if statuses and all(v==2 for v in statuses) else 1 if any(v>0 for v in statuses) else 0;display=status if game else n;prefix=['○','◐','●'][display];recommended=game and nid in self.store.recommendations(nid);x.setText(0,prefix+'  '+('★ ' if recommended else '')+text);x.setForeground(0,QColor(game_color(display,recommended,self.store.any_rom_required(nid)) if game else '#ececec'))
+            if game and status==2 and any(v!=2 for group in children for v in group):
+                x.setForeground(0,QColor('#e6c45c'));x.setToolTip(0,text+'\n본편 수집 완료 · 하위 게임 미완료')
             if not game:
                 font=x.font(0);font.setBold(True);x.setFont(0,font)
             if nid==id:found=x
@@ -357,6 +361,8 @@ class Main(QMainWindow):
         if QMessageBox.question(self,'삭제',f"'{r['name']}' 및 하위 등록 정보를 삭제할까요?\n다른 원작에 연결된 하위 관련작품은 보존됩니다. 선택한 작품 자체를 삭제하면 모든 표시 위치와 연결이 제거됩니다.\n파일은 별도 삭제 폴더에 보존됩니다. DB 자동 복원은 지원하지 않습니다.")!=QMessageBox.StandardButton.Yes:return
         self.act(lambda:(self.store.backup(),self.store.delete(r['id'])),r['parent'] or '')
     def render(self):
+        with self.store.read_snapshot():self._render()
+    def _render(self):
         clear(self.body);r=self.store.get(self.selected) if self.selected else None;self.edit.setVisible(bool(r));self.remove.setVisible(bool(r));self.crumb.setText('')
         if not r:return
         chain=[];p=r
@@ -803,8 +809,9 @@ class Main(QMainWindow):
         def task(s):
             with tempfile.TemporaryDirectory(prefix='GameArchivePatch-',dir=s.root) as t:
                 out=Path(t)/('output'+src.suffix);patch_file(src,pat,out,expected,getattr(s,'progress',None))
-                if wua_binary:wua_read_content(out,None,getattr(s,'progress',None))
-                s.import_bundle(id,'korean',[out])
+                if wua_binary:
+                    result=wua_read_content(out,None,getattr(s,'progress',None));s._register_generated_wua(id,'korean',out,result)
+                else:s.import_bundle(id,'korean',[out])
         self.set_slot_tab(id,'korean');self.run(task)
     def run(self,fn,message='파일 처리 중…',on_done=None):
         if self.job:return
@@ -862,11 +869,13 @@ class Main(QMainWindow):
         rows=[]
         for b in self.store.bundles():
             for p in self.store.bundle_files(b):
-                try:rows.append((str(p),p.stat().st_size,p.stat().st_mtime_ns))
+                try:
+                    st=p.stat();rows.append((str(p),st.st_size,st.st_mtime_ns))
                 except OSError:pass
         for code in set(BIOS)|set(BIOS_ZIP):
             for p in self.store.bios_files(code):
-                try:rows.append((str(p),p.stat().st_size,p.stat().st_mtime_ns))
+                try:
+                    st=p.stat();rows.append((str(p),st.st_size,st.st_mtime_ns))
                 except OSError:pass
         return tuple(rows)
     def sync(self):
@@ -874,7 +883,13 @@ class Main(QMainWindow):
         sig=self.signature()
         if sig!=self.lastsig:self.refresh(self.selected)
     def verify(self):
-        bad=[self.store.get(b['node'])['name']+' / '+ROLES[b['role']] for b in self.store.bundles() if self.store.status(b,True)!=2];QMessageBox.information(self,'무결성 검사','변경 또는 누락:\n'+'\n'.join(bad) if bad else '등록 당시 SHA-256과 일치합니다. 개별 파일의 MD5 / CRC32 / SHA-256 비교는 # 버튼을 사용하세요.')
+        bad=[]
+        def task(s):
+            for b in s.bundles():
+                if s.status(b,True)!=2:bad.append(s.get(b['node'])['name']+' / '+ROLES[b['role']])
+        def done(ok):
+            if ok:QMessageBox.information(self,'무결성 검사','변경 또는 누락:\n'+'\n'.join(bad) if bad else '등록 당시 SHA-256과 일치합니다. 개별 파일의 MD5 / CRC32 / SHA-256 비교는 # 버튼을 사용하세요.')
+        self.run(task,'라이브러리 무결성 검사 중…',done)
     def trash_dialog(self):
         d=QDialog(self);d.setWindowTitle('휴지통');d.resize(520,350);l=QVBoxLayout(d);ls=QListWidget();l.addWidget(ls);rows=self.store.bundles(deleted=1);bios=regular_files(self.store.root/'Trash'/'BIOS')
         for b in rows:ls.addItem(self.store.get(b['node'])['name']+' · '+self.store.get(b['node'])['platform']+' · '+ROLES[b['role']]+' · '+next(iter(json.loads(b['manifest'])),''))

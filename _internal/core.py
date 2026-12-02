@@ -41,6 +41,21 @@ def digest(p,method='sha256',progress=None,stage='SHA-256 검사'):
     report_progress(progress,stage,done,total)
     return h.hexdigest()
 
+def copy_with_sha256(source,destination,progress=None,stage='파일 복사 및 SHA-256 검사'):
+    source,destination=Path(source),Path(destination);h=hashlib.sha256()
+    total=source.stat().st_size;done=0;last=0
+    report_progress(progress,stage,0,total)
+    with source.open('rb') as src,destination.open('xb') as dst:
+        before=os.fstat(src.fileno())
+        for chunk in iter(lambda:src.read(4*1024*1024),b''):
+            dst.write(chunk);h.update(chunk);done+=len(chunk)
+            if time.monotonic()-last>=0.25:report_progress(progress,stage,done,total);last=time.monotonic()
+        after=os.fstat(src.fileno())
+        if done!=total or (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):raise ValueError('복사 중 원본 파일이 변경되었습니다.')
+    shutil.copystat(source,destination)
+    report_progress(progress,stage,done,total)
+    return h.hexdigest()
+
 def expected_hashes(values):
     if isinstance(values,str):values={'md5':values}
     result={}
@@ -561,9 +576,21 @@ class Store(Archive):
         return self.db.execute('SELECT * FROM bundles WHERE deleted=? AND (? IS NULL OR node=?) AND (? IS NULL OR role=?) ORDER BY rowid',(deleted,id,id,role,role)).fetchall()
     def bundle_root(self,b):
         return self.root/'Trash'/b['id'] if b['deleted'] else self.role_path(b['node'],b['role'])/b['id']
+    @contextmanager
+    def read_snapshot(self):
+        previous=getattr(self,'_read_snapshot',None)
+        if previous is not None:
+            yield;return
+        self._read_snapshot={}
+        try:yield
+        finally:self._read_snapshot=None
     def bundle_files(self,b):
+        cache=getattr(self,'_read_snapshot',None);key=('files',b['id'],b['deleted'])
+        if cache is not None and key in cache:return list(cache[key])
         root=self.bundle_root(b)
-        return [root/k for k in json.loads(b['manifest']) if inside(root/k,root) and (root/k).is_file()]
+        files=[root/k for k in json.loads(b['manifest']) if inside(root/k,root) and (root/k).is_file()]
+        if cache is not None:cache[key]=tuple(files)
+        return files
     def prune_missing(self):
         # Only remove completely absent bundles; preserve partial sets for repair.
         missing=[b['id'] for b in self.bundles() if not self.bundle_files(b)]
@@ -575,13 +602,19 @@ class Store(Archive):
                 self.db.executemany('DELETE FROM firmware WHERE platform=? AND name=?',stale)
         return len(missing)+len(stale)
     def status(self,b,hashcheck=False):
-        root=self.bundle_root(b); manifest=json.loads(b['manifest']); files=self.bundle_files(b)
+        cache=getattr(self,'_read_snapshot',None) if not hashcheck else None;key=('status',b['id'],b['deleted'])
+        if cache is not None and key in cache:return cache[key]
+        value=self._status_uncached(b,hashcheck)
+        if cache is not None:cache[key]=value
+        return value
+    def _status_uncached(self,b,hashcheck=False):
+        root=self.bundle_root(b); manifest=json.loads(b['manifest']); files=self.bundle_files(b) if not hashcheck else [root/k for k in manifest if inside(root/k,root) and (root/k).is_file()]
         if not files:return 0
         if len(files)!=len(manifest):return 1
         for p in files:
             try:
                 if p.stat().st_size==0 or any(not (q:=relative_ref(p,ref,root)) or not q.is_file() for ref in references(p)):return 1
-                if hashcheck and digest(p)!=manifest[p.relative_to(root).as_posix()]:return 1
+                if hashcheck and digest(p,progress=getattr(self,'progress',None),stage='파일 무결성 검사 · '+p.name)!=manifest[p.relative_to(root).as_posix()]:return 1
             except Exception:return 1
         return 2
     def is_archive_only(self,b):
@@ -672,10 +705,13 @@ class Store(Archive):
             if source.is_dir() and source.name.casefold() in ('code','content','meta','aoc'):
                 plan={Path(source.name)/k:v for k,v in plan.items()}
         if code=='PC':raise ValueError('PC는 정보만 등록합니다.')
+        preverified={}
         if code=='WIIU' and role in ('update','dlc'):
             if len(plan)==1 and next(iter(plan.values())).suffix.lower()=='.wua':
+                checked={}
                 with next(iter(plan.values())).open('rb') as stream:
-                    wua_titles=wua_index(stream,progress,require_base=False)[4]
+                    wua_titles=wua_index(stream,progress,require_base=False,verified=checked)[4]
+                preverified[next(iter(plan))]=checked['archive_sha256']
                 wua_validate_addon_titles(wua_titles,role)
             else:raise ValueError('업데이트/DLC WUA 한 개 또는 복호화된 타이틀 폴더를 등록하세요.')
         elif role=='dlc':
@@ -701,8 +737,12 @@ class Store(Archive):
         if role in ('original','korean') and pinfo.get('ext') and not gc_extract and not any(p.suffix.lower().lstrip('.') in pinfo['ext']+['zip','7z','rar'] for p in plan):raise ValueError('해당 기종의 알려진 게임 파일 형식이 아닙니다.')
         if role=='original' and region not in ('일본','북미','유럽','세계','한국'):raise ValueError('지역을 선택하세요.')
         rvz={k:rvz_header(src,code) for k,src in plan.items() if code in ('WII','GC') and role in ('original','korean') and src.suffix.lower()=='.rvz'}
-        hashes=sorted(digest(src,progress=progress,stage=f'원본 SHA-256 검사 ({i}/{len(plan)}) · {src.name}') for i,src in enumerate(plan.values(),1))
-        for b in self.bundles(id,role):
+        existing=self.bundles(id,role);source_hashes=dict(preverified)
+        if existing or rvz:
+            for i,(k,src) in enumerate(plan.items(),1):
+                if k not in source_hashes:source_hashes[k]=digest(src,progress=progress,stage=f'원본 SHA-256 검사 ({i}/{len(plan)}) · {src.name}')
+        hashes=sorted(source_hashes.values())
+        for b in existing:
             stored=self.db.execute('SELECT hashes FROM source_hashes WHERE bundle=?',(b['id'],)).fetchone()
             if (hashes==sorted(json.loads(b['manifest']).values()) or (stored and hashes==json.loads(stored[0]))) and self.status(b)==2:raise ValueError('이미 등록된 동일 파일 묶음입니다.')
         bid=uuid.uuid4().hex; root=self.role_path(id,role)/bid; root.mkdir(parents=True,exist_ok=False)
@@ -728,8 +768,10 @@ class Store(Archive):
                     dst=root/mapping[k];dst.parent.mkdir(parents=True,exist_ok=True)
                     if k in rvz:rvz_to_iso(tool,src,dst,rvz[k],progress,f'RVZ → ISO 변환 ({i}/{len(plan)}) · {src.name}')
                     else:
-                        report_progress(progress,f'파일 복사 ({i}/{len(plan)}) · {src.name}')
-                        shutil.copy2(src,dst)
+                        stage=f'파일 복사 ({i}/{len(plan)}) · {src.name}'
+                        if k in source_hashes:
+                            report_progress(progress,stage);shutil.copy2(src,dst)
+                        else:source_hashes[k]=copy_with_sha256(src,dst,progress,stage)
                     if k.suffix.lower() in ('.cue','.m3u','.m3u8') and any(x!=y for x,y in mapping.items()):
                         text=read_descriptor(src)
                         names={old.name.casefold():new.name for old,new in mapping.items() if old!=new}
@@ -747,6 +789,9 @@ class Store(Archive):
                     if not q or not q.is_file():raise ValueError(f'{p.name}: 파일 참조를 보존하지 못했습니다.')
             output_files=regular_files(root)
             manifest={p.relative_to(root).as_posix():digest(p,progress=progress,stage=f'결과 SHA-256 검사 ({i}/{len(output_files)}) · {p.name}') for i,p in enumerate(output_files,1)}
+            for k,dst in mapping.items():
+                if k not in rvz and not (k.suffix.lower() in ('.cue','.m3u','.m3u8') and any(x!=y for x,y in mapping.items())) and manifest.get(dst.as_posix())!=source_hashes[k]:raise ValueError('복사 결과 SHA-256 불일치: '+plan[k].name)
+            hashes=sorted(source_hashes.values())
             if rvz:
                 for old in self.bundles(id,role):
                     if self.status(old)==2 and sorted(json.loads(old['manifest']).values())==sorted(manifest.values()):
@@ -1129,7 +1174,7 @@ def wua_index(f,progress=None,require_base=True,verify_hash=True,verified=None):
     if pos!=data[1] or len(block_offsets)<minimum_blocks:raise ValueError('WUA 압축 데이터 길이 불일치')
     return dirs,files,block_offsets,total,titles,duplicates
 
-def wua_read_content(source,destination=None,progress=None,require_base=True,expected_sha256=None):
+def wua_read_content(source,destination=None,progress=None,require_base=True,expected_sha256=None,details=None):
     source=Path(source)
     if source.suffix.lower()!='.wua' or not source.is_file() or wua_reparse(source):
         raise ValueError('일반 WUA 파일을 선택하세요.')
@@ -1143,7 +1188,7 @@ def wua_read_content(source,destination=None,progress=None,require_base=True,exp
             if os.path.lexists(dest):raise ValueError('WUA 작업 폴더가 이미 존재합니다.')
             if shutil.disk_usage(dest.parent).free<total:raise ValueError('WUA 분해에 필요한 저장 공간이 부족합니다.')
             dest.mkdir()
-        manifest={};cached=-1;block=b'';done=0;last=0
+        manifest={};cached=-1;block=b'';done=0;last=0;metadata={};metadata_bytes=0
         # Read contiguous compressed blocks in groups instead of seeking and
         # reading 64 KiB frames one at a time. Decode only referenced blocks.
         raw_start=raw_end=-1;raw_batch=b'';raw_offset=0
@@ -1161,6 +1206,11 @@ def wua_read_content(source,destination=None,progress=None,require_base=True,exp
             report_progress(progress,stage,0,total)
             for parts,(offset,length) in sorted(files.items(),key=lambda kv:kv[1][0]):
                 h=hashlib.sha256()
+                capture=details is not None and len(parts)==3 and parts[1:] in (('meta','meta.xml'),('code','app.xml'))
+                if capture:
+                    metadata_bytes+=length
+                    if length>2*1024**2 or metadata_bytes>16*1024**2:raise ValueError('Wii U 메타데이터 크기 제한 초과')
+                xml=bytearray() if capture else None
                 with (dest.joinpath(*mapping[parts]).open('xb') if dest is not None else no_dolphin()) as out:
                     left=length
                     while left:
@@ -1176,18 +1226,51 @@ def wua_read_content(source,destination=None,progress=None,require_base=True,exp
                             cached=index
                         n=min(left,WUA_BLOCK-inside_block);chunk=block[inside_block:inside_block+n]
                         if out is not None:out.write(chunk)
+                        if xml is not None:xml.extend(chunk)
                         h.update(chunk);offset+=n;left-=n;done+=n
                         if time.monotonic()-last>=0.25:
                             report_progress(progress,stage,done,total);last=time.monotonic()
                 manifest[parts]=h.hexdigest()
+                if xml is not None:metadata[parts]=bytes(xml)
             report_progress(progress,stage,total,total)
         except Exception:
             if dest is not None:shutil.rmtree(dest,ignore_errors=True)
             raise
+    if details is not None:details.update(files=files,blocks=blocks,metadata=metadata)
     result={'titles':titles,'dirs':dirs,'manifest':manifest,**verified}
     if duplicates:result['duplicates']=duplicates
     if dest is not None and any(k!=v for k,v in mapping.items()):result['disk_mapping']=mapping
     return result
+
+def wua_write_index(f,h,records,dirs,loc,duplicates):
+    import struct
+    from collections import deque
+    def emit(data):f.write(data);h.update(data)
+    sections=[(0,f.tell())];emit(bytes((-f.tell())%8))
+    start=f.tell()
+    for record in records:emit(struct.pack('>Q16H',*record))
+    sections.append((start,f.tell()-start))
+    def archive_name(parts):return duplicates.get(parts,(parts[-1],0))[0]
+    name_offsets={};start=f.tell()
+    for name in sorted({archive_name(parts) for parts in [*dirs,*loc]}):
+        raw=wua_safe_name(name);name_offsets[name]=f.tell()-start;n=len(raw)
+        emit(bytes([n]) if n<128 else bytes([(n&127)|128,n>>7]));emit(raw)
+    sections.append((start,f.tell()-start))
+    children={p:[] for p in [(),*dirs]}
+    for parts in [*dirs,*loc]:children[parts[:-1]].append(parts)
+    for items in children.values():items.sort(key=lambda p:(wua_safe_name(archive_name(p)).lower(),duplicates.get(p,('',0))[1]))
+    queue=deque([()]);next_index=1;start=f.tell()
+    while queue:
+        p=queue.popleft();name=0x7fffffff if not p else name_offsets[archive_name(p)]
+        if p in loc:
+            off,length=loc[p]
+            emit(struct.pack('>IIII',name|0x80000000,off&0xffffffff,length&0xffffffff,((length>>32)<<16)|(off>>32)))
+        else:
+            kids=children[p];emit(struct.pack('>IIII',name,next_index,len(kids),0))
+            next_index+=len(kids);queue.extend(kids)
+    sections.append((start,f.tell()-start));sections.extend([(f.tell(),0)]*2)
+    footer=struct.pack('>12Q32sQII',*(x for pair in sections for x in pair),bytes(32),f.tell()+144,WUA_VERSION,WUA_MAGIC)
+    h.update(footer);f.write(footer[:96]+h.digest()+footer[128:])
 
 def wua_compression_workers():
     # Keep memory/CPU pressure bounded and leave capacity for the UI.
@@ -1269,31 +1352,7 @@ def wua_pack(root,out,progress=None,original=None,require_base=True,allow_unchan
             if pending:
                 submit_batch(bytes(pending)+bytes((-len(pending))%WUA_BLOCK))
             while queue_batches:write_batch(queue_batches.popleft().result())
-            sections=[(0,f.tell())];emit(bytes((-f.tell())%8))
-            start=f.tell()
-            for record in records:emit(struct.pack('>Q16H',*record))
-            sections.append((start,f.tell()-start))
-            def archive_name(parts):return duplicates.get(parts,(parts[-1],0))[0]
-            name_offsets={};start=f.tell()
-            for name in sorted({archive_name(parts) for parts in [*dirs,*files]}):
-                raw=wua_safe_name(name);name_offsets[name]=f.tell()-start;n=len(raw)
-                emit(bytes([n]) if n<128 else bytes([(n&127)|128,n>>7]));emit(raw)
-            sections.append((start,f.tell()-start))
-            children={p:[] for p in [(),*dirs]}
-            for parts in [*dirs,*files]:children[parts[:-1]].append(parts)
-            for items in children.values():items.sort(key=lambda p:(wua_safe_name(archive_name(p)).lower(),duplicates.get(p,('',0))[1]))
-            queue=deque([()]);next_index=1;start=f.tell()
-            while queue:
-                p=queue.popleft();name=0x7fffffff if not p else name_offsets[archive_name(p)]
-                if p in files:
-                    off,length=loc[p]
-                    emit(struct.pack('>IIII',name|0x80000000,off&0xffffffff,length&0xffffffff,((length>>32)<<16)|(off>>32)))
-                else:
-                    kids=children[p];emit(struct.pack('>IIII',name,next_index,len(kids),0))
-                    next_index+=len(kids);queue.extend(kids)
-            sections.append((start,f.tell()-start));sections.extend([(f.tell(),0)]*2)
-            footer=struct.pack('>12Q32sQII',*(x for pair in sections for x in pair),bytes(32),f.tell()+144,WUA_VERSION,WUA_MAGIC)
-            h.update(footer);f.write(footer[:96]+h.digest()+footer[128:])
+            wua_write_index(f,h,records,dirs,loc,duplicates)
         report_progress(progress,stage,total,total)
         checked=wua_read_content(out,None,progress,require_base)
         if checked['titles']!=titles or checked['dirs']!=dirs or checked['manifest']!=manifest or checked.get('duplicates',{})!=duplicates:
@@ -1312,9 +1371,12 @@ def wua_validate_addon_titles(titles,role):
 
 def wua_xml_title(path,app=False):
     import xml.etree.ElementTree as ET
-    path=Path(path)
-    if path.stat().st_size>2*1024**2:raise ValueError('Wii U 메타데이터 크기 제한 초과')
-    raw=path.read_bytes()
+    if isinstance(path,bytes):raw=path
+    else:
+        path=Path(path)
+        if path.stat().st_size>2*1024**2:raise ValueError('Wii U 메타데이터 크기 제한 초과')
+        raw=path.read_bytes()
+    if len(raw)>2*1024**2:raise ValueError('Wii U 메타데이터 크기 제한 초과')
     if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():raise ValueError('Wii U XML 외부 엔티티는 지원하지 않습니다.')
     try:root=ET.fromstring(raw)
     except ET.ParseError as exc:raise ValueError('Wii U meta.xml 오류') from exc
@@ -1425,11 +1487,65 @@ def wua_addon_plan(plan,role):
     if sidecars and not apps:raise ValueError('설치 패키지와 섞인 업데이트/DLC는 복호화된 code/app.xml로 타이틀 ID를 확인해야 합니다.')
     return result,(title,)
 
+def wua_copy_blocks(archives,catalog,expected,out,progress=None):
+    # Reuse independent compressed blocks referenced by selected titles.
+    # Keep intra-block offsets and independently verify all output file hashes.
+    from bisect import bisect_right
+    out=Path(out)
+    if out.suffix.lower()!='.wua' or os.path.lexists(out):raise ValueError('잘못된 WUA 통합 결과 경로')
+    jobs=[];loc={};block_count=0;size=0
+    for i,(source,info) in enumerate(archives):
+        selected={p:info['files'][p] for item in catalog.values() if item['archive']==i for p in item['manifest']}
+        intervals=sorted((off//WUA_BLOCK,(off+n+WUA_BLOCK-1)//WUA_BLOCK) for off,n in selected.values() if n)
+        spans=[]
+        for lo,hi in intervals:
+            if spans and lo<=spans[-1][1]:spans[-1]=(spans[-1][0],max(hi,spans[-1][1]))
+            else:spans.append((lo,hi))
+        starts=[];remap=[]
+        for lo,hi in spans:
+            starts.append(lo);remap.append(block_count);block_count+=hi-lo
+            blocks=info['blocks'];a=blocks[lo][0];b,n=blocks[hi-1];size+=b+n-a
+            jobs.append((source,blocks,lo,hi))
+        for p,(off,n) in selected.items():
+            if not n:loc[p]=(0,0);continue
+            index,inside_block=divmod(off,WUA_BLOCK);j=bisect_right(starts,index)-1
+            if j<0 or index>=spans[j][1]:raise ValueError('WUA 통합 블록 위치 오류')
+            loc[p]=((remap[j]+index-starts[j])*WUA_BLOCK+inside_block,n)
+    if block_count*WUA_BLOCK>WUA_MAX_BYTES or not block_count or set(loc)!=set(expected['manifest']):raise ValueError('WUA 통합 크기/파일 수 제한 초과')
+    if shutil.disk_usage(out.parent).free<size+min(64*1024**2,size+WUA_BLOCK):raise ValueError('WUA 통합에 필요한 저장 공간이 부족합니다.')
+    records=[];count=0;h=hashlib.sha256();done=0;last=0;created=False
+    stage='WUA 압축 블록 직접 통합 중'
+    try:
+        with out.open('xb') as dst:
+            created=True
+            report_progress(progress,stage,0,size)
+            for source,blocks,lo,hi in jobs:
+                with source.open('rb') as src:
+                    for first in range(lo,hi,32):
+                        group=blocks[first:min(first+32,hi)];offset=group[0][0];end,n=group[-1]
+                        raw=wua_read_exact(src,offset,end+n-offset);pos=dst.tell()
+                        for _,length in group:
+                            if count%16==0:records.append([pos,*[0]*16])
+                            records[-1][1+count%16]=length-1;count+=1;pos+=length
+                        dst.write(raw);h.update(raw);done+=len(raw)
+                        if time.monotonic()-last>=0.25:
+                            report_progress(progress,stage,done,size);last=time.monotonic()
+            wua_write_index(dst,h,records,expected['dirs'],loc,expected['duplicates'])
+        report_progress(progress,stage,size,size)
+        checked=wua_read_content(out,None,progress)
+        if any(checked[key]!=expected[key] for key in ('titles','dirs','manifest')) or checked.get('duplicates',{})!=expected['duplicates']:
+            raise ValueError('WUA 통합 데이터 검증 불일치')
+        return checked
+    except Exception:
+        if created:out.unlink(missing_ok=True)
+        raise
+
 def wua_merge(sources,work,out,progress=None,archive_hashes=None):
     # Each update/DLC is a complete independent title. Never overlay files
     # onto the base game; Cemu mounts the matching title at runtime.
-    work=Path(work);merged=work/'merged';merged.mkdir()
-    catalog={};base_id=None;original_names=()
+    work=Path(work);merged=work/'merged';direct=all(Path(source).is_file() for _,source in sources)
+    if not direct:merged.mkdir()
+    catalog={};base_id=None;original_names=();archives=[]
     def take(role,source,index):
         stage=work/('part-'+str(index))
         if Path(source).is_file():
@@ -1445,14 +1561,22 @@ def wua_merge(sources,work,out,progress=None,archive_hashes=None):
             result={'titles':titles,'dirs':dirs,'manifest':manifest,'disk_mapping':mapping}
         return stage,result
     for index,(role,source) in enumerate(sources):
-        stage,result=take(role,source,index);titles=result['titles']
+        if direct:
+            info={};stage=None
+            result=wua_read_content(source,None,progress,require_base=role=='original',expected_sha256=(archive_hashes or {}).get(Path(source)),details=info)
+            archives.append((Path(source),info))
+            def xml(parts):return info['metadata'][parts]
+        else:
+            stage,result=take(role,source,index)
+            def xml(parts):return stage.joinpath(*result.get('disk_mapping',{}).get(parts,parts))
+        titles=result['titles']
         if role=='original':
             bases=[x for x in titles if x.lower().startswith('00050000')]
             if len(bases)==1:base_id=bases[0].lower()[:16]
             elif not bases and '0000000000000000_v0' in titles:
                 root='0000000000000000_v0';meta=(root,'meta','meta.xml')
                 app=(root,'code','app.xml');mapping=result.get('disk_mapping',{})
-                actual=wua_title_metadata(stage.joinpath(*mapping.get(meta,meta)),stage.joinpath(*mapping.get(app,app)) if app in result['manifest'] else None)
+                actual=wua_title_metadata(xml(meta),xml(app) if app in result['manifest'] else None)
                 if not actual.startswith('00050000'):raise ValueError('0 ID WUA의 실제 본편 Title ID를 확인할 수 없습니다.')
                 base_id=actual[:16]
             else:raise ValueError('통합하려면 Wii U 본편 타이틀이 정확히 하나여야 합니다.')
@@ -1474,7 +1598,7 @@ def wua_merge(sources,work,out,progress=None,archive_hashes=None):
             if ident[:8] in ('0005000e','0005000c'):
                 if meta not in manifest or not any(len(p)>2 and p[1].lower() in ('code','content','aoc') for p in manifest):raise ValueError('업데이트/DLC 메타데이터 또는 데이터 누락: '+title)
                 app=(title,'code','app.xml')
-                actual=wua_title_metadata(stage.joinpath(*mapping.get(meta,meta)),stage.joinpath(*mapping.get(app,app)) if app in manifest else None)
+                actual=wua_title_metadata(xml(meta),xml(app) if app in manifest else None)
                 if actual.lower()!=title.lower():raise ValueError('WUA 폴더와 meta.xml의 Title ID/버전 불일치: '+title)
             if ident in catalog:
                 prior=catalog[ident]
@@ -1483,18 +1607,19 @@ def wua_merge(sources,work,out,progress=None,archive_hashes=None):
                 if version==prior['version']:
                     if manifest==prior['manifest'] and dirs==prior['dirs'] and duplicates==prior['duplicates']:continue
                     raise ValueError('같은 버전의 업데이트/DLC 데이터가 다릅니다. 원본을 확인하세요.')
-                shutil.rmtree(merged/prior['title'])
-            disk_root=mapping.get((title,),(title,))
-            if disk_root!=(title,):raise ValueError('타이틀 루트 이름 충돌')
-            (stage/title).rename(merged/title)
-            catalog[ident]={'title':title,'version':version,'dirs':dirs,'manifest':manifest,'duplicates':duplicates,'disk_mapping':mapping}
+                if not direct:shutil.rmtree(merged/prior['title'])
+            if not direct:
+                disk_root=mapping.get((title,),(title,))
+                if disk_root!=(title,):raise ValueError('타이틀 루트 이름 충돌')
+                (stage/title).rename(merged/title)
+            catalog[ident]={'title':title,'version':version,'dirs':dirs,'manifest':manifest,'duplicates':duplicates,'disk_mapping':mapping,'archive':index}
     titles=tuple(sorted(x['title'] for x in catalog.values()))
     if titles==tuple(sorted(original_names)):raise ValueError('선택한 업데이트/DLC가 이미 포함되어 있습니다.')
     expected={'titles':titles,'dirs':set(),'manifest':{},'duplicates':{},'disk_mapping':{}}
     for item in catalog.values():
         expected['dirs'].update(item['dirs'])
         for key in ('manifest','duplicates','disk_mapping'):expected[key].update(item[key])
-    result=wua_pack(merged,out,progress,expected,allow_unchanged=True)
+    result=wua_copy_blocks(archives,catalog,expected,out,progress) if direct else wua_pack(merged,out,progress,expected,allow_unchanged=True)
     if any(result[key]!=expected[key] for key in ('titles','dirs','manifest')) or result.get('duplicates',{})!=expected['duplicates']:
         out.unlink(missing_ok=True);raise ValueError('WUA 통합 데이터 검증 불일치')
     return result

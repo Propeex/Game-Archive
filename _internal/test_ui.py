@@ -76,6 +76,25 @@ class UITests(unittest.TestCase):
         j=Job(self.s.root,self.s.data,task);j.progress.connect(lambda *args:events.append(args));j.run()
         self.assertTrue(j.ok);self.assertLess(len(events),100)
         self.assertEqual(events[-1],('파일 22617',22617,22618))
+    def test_completed_parent_with_incomplete_children_color(self):
+        from pathlib import Path
+        series=self.s.create('series','시리즈');g=self.s.create('game','원작',series,2000,'GBA');v=self.s.create('version','하위',g,2001,'GBA')
+        root=Path(self.t.name);p=root/'base.gba';p.write_bytes(b'base');q=root/'child.gba';q.write_bytes(b'child')
+        self.s.import_bundle(g,'original',[p],'일본')
+        self.s.set_recommendations(g,[g])
+        def parent():
+            it=QTreeWidgetItemIterator(self.w.tree)
+            while it.value():
+                if it.value().data(0,USER)==g:return it.value()
+                it+=1
+            self.fail('missing parent')
+        self.w.refresh(g);self.w.tree.collapseAll()
+        self.assertEqual(self.s.collect(g),2)
+        self.assertEqual(parent().foreground(0).color().name(),'#e6c45c')
+        self.assertFalse(parent().isExpanded());self.assertIn('하위 게임 미완료',parent().toolTip(0))
+        self.s.import_bundle(v,'original',[q],'일본');self.w.refresh(g)
+        self.assertEqual(parent().foreground(0).color().name(),'#77bd96')
+        self.assertFalse(parent().isExpanded())
     def test_tree_collapsed_start_and_passive_refresh(self):
         series=self.s.create('series','시리즈')
         sub=self.s.create('subseries','세부 시리즈',series)
