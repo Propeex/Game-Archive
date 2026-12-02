@@ -493,6 +493,39 @@ class Tests(unittest.TestCase):
             kr=self.s.finish_wua(g,session,work)
         kb=self.s.bundles(g,'korean')[0];self.assertEqual(kb['id'],kr)
         self.assertEqual(self.s.status(kb,True),2);self.assertEqual(digest(p),original_sha)
+    def test_wua_parallel_reassembly_order_and_readback(self):
+        import random
+        from unittest.mock import patch
+        root=self.base/'parallel';title=root/'0005000012345678_v0'
+        for part in ('code','content','meta'):(title/part).mkdir(parents=True)
+        (title/'code'/'game.rpx').write_bytes(b'\x7fELF'+bytes(100))
+        (title/'meta'/'meta.xml').write_bytes(b'<menu/>')
+        rng=random.Random(2468);data=rng.randbytes(2*1024*1024+137)
+        # Mix compressible and incompressible blocks, and unaligned file boundaries.
+        (title/'content'/'a.bin').write_bytes(data)
+        (title/'content'/'b.bin').write_bytes(b'WUA test block'*300000)
+        (title/'content'/'c.bin').write_bytes(data[:200003])
+        (title/'content'/'empty.bin').write_bytes(b'')
+        (title/'content'/'emptydir').mkdir()
+        single=self.base/'single.wua';parallel=self.base/'parallel.wua'
+        expected={p.relative_to(root).parts:digest(p) for p in root.rglob('*') if p.is_file()}
+        begin=time.perf_counter();one=wua_pack(root,single,workers=1);single_time=time.perf_counter()-begin
+        progress=[]
+        begin=time.perf_counter();many=wua_pack(root,parallel,lambda stage,done,total:progress.append((stage,done,total)),workers=4);parallel_time=time.perf_counter()-begin
+        print(f'WUA synthetic reassembly: single={single_time:.3f}s parallel={parallel_time:.3f}s size={parallel.stat().st_size}',flush=True)
+        self.assertEqual(one['manifest'],expected);self.assertEqual(many['manifest'],expected)
+        self.assertEqual(one,many);self.assertEqual(digest(single),digest(parallel))
+        self.assertTrue(any('압축 작업자 4개' in stage for stage,_,_ in progress))
+        self.assertEqual(many['archive_sha256'],digest(parallel))
+        # Grouped reads must restore precisely the original byte ranges.
+        unpack=self.base/'unpacked';got=wua_read_content(parallel,unpack)
+        self.assertEqual(got['manifest'],expected)
+        self.assertEqual({p.relative_to(unpack).parts:digest(p) for p in unpack.rglob('*') if p.is_file()},expected)
+        self.assertTrue((unpack/title.name/'content'/'emptydir').is_dir())
+        broken=self.base/'broken.wua'
+        with patch('core.wua_read_content',side_effect=ValueError('test readback failure')):
+            with self.assertRaisesRegex(ValueError,'test readback'):wua_pack(root,broken,workers=4)
+        self.assertFalse(broken.exists())
     def test_hierarchy(self):
         v=self.s.create('version','리메이크',self.game,2010,'NDS');self.s.update(v,recommended=1);self.s.update(self.game,recommended=1);self.assertFalse(self.s.get(v)['recommended']);sub=self.s.create('subseries','하위',self.series);self.s.move(self.game,sub);self.assertTrue(self.s.path(v).exists());self.assertEqual(self.s.get(self.game)['parent'],sub)
         with self.assertRaises(ValueError):self.s.move(sub,sub)

@@ -1144,6 +1144,16 @@ def wua_read_content(source,destination=None,progress=None,require_base=True,exp
             if shutil.disk_usage(dest.parent).free<total:raise ValueError('WUA 분해에 필요한 저장 공간이 부족합니다.')
             dest.mkdir()
         manifest={};cached=-1;block=b'';done=0;last=0
+        # Read contiguous compressed blocks in groups instead of seeking and
+        # reading 64 KiB frames one at a time. Decode only referenced blocks.
+        raw_start=raw_end=-1;raw_batch=b'';raw_offset=0
+        def compressed_block(index):
+            nonlocal raw_start,raw_end,raw_batch,raw_offset
+            if not raw_start<=index<raw_end:
+                raw_start=index;raw_end=min(index+32,len(blocks));raw_offset=blocks[index][0]
+                end,length=blocks[raw_end-1];raw_batch=wua_read_exact(f,raw_offset,end+length-raw_offset)
+            offset,length=blocks[index];start=offset-raw_offset
+            return raw_batch[start:start+length]
         stage='WUA 분해 중' if dest is not None else 'WUA 재조립 데이터 검증'
         try:
             if dest is not None:
@@ -1156,7 +1166,7 @@ def wua_read_content(source,destination=None,progress=None,require_base=True,exp
                     while left:
                         index,inside_block=divmod(offset,WUA_BLOCK)
                         if index!=cached:
-                            raw=wua_read_exact(f,*blocks[index])
+                            raw=compressed_block(index)
                             if len(raw)==WUA_BLOCK:block=raw
                             else:
                                 dec=zstd.ZstdDecompressor(options={zstd.DecompressionParameter.window_log_max:16})
@@ -1179,9 +1189,15 @@ def wua_read_content(source,destination=None,progress=None,require_base=True,exp
     if dest is not None and any(k!=v for k,v in mapping.items()):result['disk_mapping']=mapping
     return result
 
-def wua_pack(root,out,progress=None,original=None,require_base=True,allow_unchanged=False,prepared_plan=None):
+def wua_compression_workers():
+    # Keep memory/CPU pressure bounded and leave capacity for the UI.
+    return max(1,min(8,(os.cpu_count() or 2)-1))
+
+def wua_pack(root,out,progress=None,original=None,require_base=True,allow_unchanged=False,prepared_plan=None,workers=None):
     import struct
     from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import local
     root=Path(root);out=Path(out)
     if out.suffix.lower()!='.wua' or os.path.lexists(out) or inside(out,root):raise ValueError('잘못된 WUA 결과 경로')
     dirs,files,total,titles=prepared_plan if prepared_plan is not None else wua_folder_plan(root,original,require_base)
@@ -1195,19 +1211,44 @@ def wua_pack(root,out,progress=None,original=None,require_base=True,allow_unchan
     if shutil.disk_usage(out.parent).free<total+min(64*1024**2,total+WUA_BLOCK):
         raise ValueError('WUA 재조립에 필요한 저장 공간이 부족합니다.')
     zstd=wua_zstd();manifest={};loc={};records=[];pending=bytearray();done=0;last=0;block_count=0
-    h=hashlib.sha256()
+    # Independent frames are required by ZArchive. Parallelize groups of
+    # frames, not a single multi-threaded frame, and keep the original order.
+    batch_bytes=16*WUA_BLOCK
+    workers=max(1,min(8,int(workers if workers is not None else wua_compression_workers()),(total+batch_bytes-1)//batch_bytes))
+    context=local();queue_batches=deque();h=hashlib.sha256()
+    def compress_batch(data):
+        if not hasattr(context,'compressor'):
+            context.compressor=zstd.ZstdCompressor(level=3)
+        compressor=context.compressor;output=[];lengths=[]
+        for start in range(0,len(data),WUA_BLOCK):
+            raw=data[start:start+WUA_BLOCK]
+            if len(raw)!=WUA_BLOCK:raise ValueError('잘못된 WUA 압축 블록 크기')
+            compressor.set_pledged_input_size(WUA_BLOCK)
+            packed=compressor.compress(raw,zstd.ZstdCompressor.FLUSH_FRAME)
+            if len(packed)>=WUA_BLOCK:packed=raw
+            output.append(packed);lengths.append(len(packed))
+        return lengths,b''.join(output)
+    stage=f'WUA 재조립 중 · 압축 작업자 {workers}개'
     try:
-        with out.open('xb') as f:
+        with ThreadPoolExecutor(max_workers=workers,thread_name_prefix='WUA') as pool,out.open('xb') as f:
             def emit(data):
                 f.write(data);h.update(data)
-            def write_block(data):
-                nonlocal block_count
-                compressed=zstd.compress(data,level=3) # independent 64KiB blocks; faster lossless preset
-                if len(compressed)>=WUA_BLOCK:compressed=data
-                if block_count%16==0:records.append([f.tell(),*[0]*16])
-                records[-1][1+block_count%16]=len(compressed)-1;block_count+=1
-                emit(compressed)
-            report_progress(progress,'WUA 재조립 중',0,total)
+            def write_batch(batch):
+                nonlocal block_count,last
+                lengths,data=batch;pos=f.tell()
+                for length in lengths:
+                    if block_count%16==0:records.append([pos,*[0]*16])
+                    records[-1][1+block_count%16]=length-1;block_count+=1;pos+=length
+                emit(data)
+                now=time.monotonic()
+                if now-last>=0.25:
+                    report_progress(progress,stage,min(block_count*WUA_BLOCK,total),total);last=now
+            def submit_batch(data):
+                if workers==1:write_batch(compress_batch(data));return
+                queue_batches.append(pool.submit(compress_batch,data))
+                # At most two batches per worker in flight (<=16 MiB raw).
+                if len(queue_batches)>=workers*2:write_batch(queue_batches.popleft().result())
+            report_progress(progress,stage,0,total)
             for parts,(path,length) in sorted(files.items()):
                 if wua_reparse(path):raise ValueError('작업 중 파일이 링크로 변경되었습니다.')
                 loc[parts]=(done,length);fh=hashlib.sha256();actual=0
@@ -1216,16 +1257,18 @@ def wua_pack(root,out,progress=None,original=None,require_base=True,allow_unchan
                         actual+=len(chunk);done+=len(chunk);fh.update(chunk)
                         if actual>length:raise ValueError('재조립 중 파일 크기가 변경되었습니다.')
                         pending.extend(chunk)
-                        n=len(pending)//WUA_BLOCK*WUA_BLOCK
-                        for j in range(0,n,WUA_BLOCK):write_block(bytes(pending[j:j+WUA_BLOCK]))
+                        n=len(pending)//batch_bytes*batch_bytes
+                        for j in range(0,n,batch_bytes):submit_batch(bytes(pending[j:j+batch_bytes]))
                         del pending[:n]
                         if time.monotonic()-last>=0.25:
-                            report_progress(progress,'WUA 재조립 중',done,total);last=time.monotonic()
+                            report_progress(progress,stage,min(block_count*WUA_BLOCK,total),total);last=time.monotonic()
                 if actual!=length:raise ValueError('재조립 중 파일 크기가 변경되었습니다.')
                 manifest[parts]=fh.hexdigest()
             if original is not None and not allow_unchanged and manifest==original['manifest'] and dirs==original['dirs']:
                 raise ValueError('수정된 게임 파일이 없습니다. 패치를 적용한 후 다시 확인하세요.')
-            if pending:write_block(bytes(pending)+bytes(WUA_BLOCK-len(pending)))
+            if pending:
+                submit_batch(bytes(pending)+bytes((-len(pending))%WUA_BLOCK))
+            while queue_batches:write_batch(queue_batches.popleft().result())
             sections=[(0,f.tell())];emit(bytes((-f.tell())%8))
             start=f.tell()
             for record in records:emit(struct.pack('>Q16H',*record))
@@ -1251,7 +1294,7 @@ def wua_pack(root,out,progress=None,original=None,require_base=True,allow_unchan
             sections.append((start,f.tell()-start));sections.extend([(f.tell(),0)]*2)
             footer=struct.pack('>12Q32sQII',*(x for pair in sections for x in pair),bytes(32),f.tell()+144,WUA_VERSION,WUA_MAGIC)
             h.update(footer);f.write(footer[:96]+h.digest()+footer[128:])
-        report_progress(progress,'WUA 재조립 중',total,total)
+        report_progress(progress,stage,total,total)
         checked=wua_read_content(out,None,progress,require_base)
         if checked['titles']!=titles or checked['dirs']!=dirs or checked['manifest']!=manifest or checked.get('duplicates',{})!=duplicates:
             raise ValueError('WUA 재조립 결과가 작업 파일과 일치하지 않습니다.')

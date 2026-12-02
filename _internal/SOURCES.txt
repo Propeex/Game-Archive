@@ -510,3 +510,5 @@ Wii U 타이틀 정보: https://wiiubrew.org/wiki/Title ; https://wiiubrew.org/w
 Wii U 실제 타이틀 ID와 버전: https://www.wiiubrew.org/wiki/Title (app.xml hex, update meta.xml 본편 ID), https://wiiubrew.org/wiki//vol/code , https://github.com/cemu-project/Cemu/blob/main/src/Cafe/TitleList/TitleInfo.cpp (ParseAppXml/GetAppTitleId/GetAppTitleVersion).
 
 Cemu 복호화 덤프 안내: https://cemu.cfw.guide/ftp/dumping-games/physical.html (CDecrypt 후 code/content/meta만 필요). WUP 패키지 구성: https://consolemods.org/wiki/WiiU:Creating_Game_Backups.
+
+Zstd 독립 프레임/컨텍스트 재사용: https://docs.python.org/3.14/library/compression.zstd.html (ZstdCompressor.FLUSH_FRAME, set_pledged_input_size); 기존 ZArchive 포맷 호환 유지.
