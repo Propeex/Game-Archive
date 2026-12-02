@@ -207,3 +207,5 @@
 
 ## v0.9.16
 - 추가 기종 선택 창에서 한글·영문·약칭(기존 NSW/NSW2 포함) 실시간 검색 지원. 여러 기종을 체크하여 한 번에 추가할 수 있으며 검색어 변경 후에도 선택 유지. 이미 지정된 기종 제외, 선택 수 표시 및 세대순 추가 목록 정렬.
+
+- v0.9.16 배포 완료: e51f2764e00963cdabde732ad8480926b44b37a0. Windows CI 74개 전체 통과, ZIP(1,267,183바이트) 및 SHA-256 자산 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46823317932) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.16). Qt offscreen에서 한글·영문·기존 약칭 검색, 검색 간 체크 유지, 중복 제외, 취소 및 세대순 정렬 검증. 실제 사용자 DB와 네이티브 Windows UI는 미검증.
