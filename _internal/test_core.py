@@ -6,6 +6,68 @@ class Tests(unittest.TestCase):
     def setUp(self):
         self.t=tempfile.TemporaryDirectory();self.base=Path(self.t.name);self.s=Store(self.base/'program',self.base/'metadata');self.series=self.s.create('series','메트로이드');self.game=self.s.create('game','제로 미션',self.series,2004,'GBA');self.src=self.base/'game (Japan) (Rev 1).gba';self.src.write_bytes(b'abcdef')
     def tearDown(self):self.s.db.close();self.t.cleanup()
+    def make_wua_fixture(self,root):
+        for title in ('0005000012345678_v0','0005000e12345678_v32','0005000c12345678_v1'):
+            for part in ('code','content','meta'):(root/title/part).mkdir(parents=True,exist_ok=True)
+            (root/title/'meta'/'meta.xml').write_bytes(b'<menu/>')
+            (root/title/'code'/'game.rpx').write_bytes(b'fake rpx')
+            (root/title/'content'/'text.bin').write_bytes((title.encode()+bytes(100))*900)
+        # Exercise incompressible data, empty file, empty directory and multi-block streaming.
+        (root/'0005000012345678_v0'/'content'/'random.bin').write_bytes(os.urandom(WUA_BLOCK+111))
+        (root/'0005000012345678_v0'/'content'/'empty.bin').touch()
+        (root/'0005000012345678_v0'/'content'/'emptydir').mkdir()
+    def test_wua_manual_roundtrip(self):
+        game=self.s.create('game','Wii U 게임',self.series,2013,'WIIU')
+        root=self.base/'fixture';self.make_wua_fixture(root);src=self.base/'base.wua'
+        original=wua_pack(root,src)
+        source_hash=digest(src)
+        bid=self.s.import_bundle(game,'original',[src],'일본')
+        managed=self.s.bundle_files(self.s.bundles(game,'original')[0])[0]
+        work=self.base/'manual';work.mkdir()
+        session=self.s.prepare_wua(game,bid,work)
+        self.assertEqual(session['original'],original)
+        self.assertEqual(len(original['titles']),3)
+        with self.assertRaisesRegex(ValueError,'수정된 게임 파일이 없습니다'):self.s.finish_wua(game,session,work)
+        target=session['edit']/'0005000e12345678_v32'/'content'/'text.bin';target.write_bytes(b'Korean translation')
+        result=self.s.finish_wua(game,session,work)
+        translated=self.s.bundles(game,'korean')[0]
+        self.assertEqual(translated['id'],result)
+        result_archive=self.s.bundle_files(translated)[0];self.assertEqual(result_archive.suffix,'.wua')
+        self.assertEqual(result_archive.name,'Wii U 게임.wua')
+        output=wua_read_content(result_archive,self.base/'result')
+        self.assertEqual(output['titles'],original['titles'])
+        self.assertEqual(output['dirs'],original['dirs'])
+        changed=('0005000e12345678_v32','content','text.bin')
+        self.assertEqual(output['manifest'][changed],hashlib.sha256(b'Korean translation').hexdigest())
+        self.assertEqual({k:v for k,v in output['manifest'].items() if k!=changed},{k:v for k,v in original['manifest'].items() if k!=changed})
+        self.assertEqual(digest(src),source_hash);self.assertEqual(digest(managed),source_hash)
+        self.assertEqual(self.s.status(translated,True),2)
+        (session['edit']/'0005000c12345678_v1').rename(session['edit']/'0005000c12345678_v2')
+        with self.assertRaisesRegex(ValueError,'타이틀 폴더'):self.s.finish_wua(game,session,work)
+        self.assertEqual(len(self.s.bundles(game,'korean')),1)
+    def test_wua_corruption_and_path_safety(self):
+        root=self.base/'fixture';self.make_wua_fixture(root);src=self.base/'base.wua';wua_pack(root,src)
+        data=bytearray(src.read_bytes());data[0]^=1
+        bad=self.base/'bad.wua';bad.write_bytes(data)
+        with self.assertRaisesRegex(ValueError,'SHA-256'):wua_read_content(bad,self.base/'bad-extract')
+        self.assertFalse((self.base/'bad-extract').exists())
+        for name in ('..','../escape','C:drive','CON.txt','name.','a\\b'):
+            with self.assertRaises(ValueError):wua_safe_name(name)
+        # A malicious archive with valid SHA-256 but an unsafe node name must be rejected before extraction.
+        import struct
+        data=bytearray(src.read_bytes());values=struct.unpack('>12Q32sQII',data[-144:])
+        start,length=values[4:6];pos=data.find(b'text.bin',start,start+length)
+        self.assertGreaterEqual(pos,0)
+        data[pos:pos+8]=b'../a.bin';data[-48:-16]=bytes(32);data[-48:-16]=hashlib.sha256(data).digest()
+        bad.write_bytes(data)
+        with self.assertRaisesRegex(ValueError,'안전하지 않은'):wua_read_content(bad,self.base/'bad-extract')
+        self.assertFalse((self.base/'bad-extract').exists())
+    def test_wua_patch_preserves_single_filename_and_folder(self):
+        game=self.s.create('game','Wii U 게임',self.series,2013,'WIIU')
+        content=self.base/'content';content.mkdir();(content/'text.bin').write_bytes(b'patch')
+        self.s.import_bundle(game,'patch',[content])
+        b=self.s.bundles(game,'patch')[0]
+        self.assertEqual(list(json.loads(b['manifest'])),['content/text.bin'])
     def test_hierarchy(self):
         v=self.s.create('version','리메이크',self.game,2010,'NDS');self.s.update(v,recommended=1);self.s.update(self.game,recommended=1);self.assertFalse(self.s.get(v)['recommended']);sub=self.s.create('subseries','하위',self.series);self.s.move(self.game,sub);self.assertTrue(self.s.path(v).exists());self.assertEqual(self.s.get(self.game)['parent'],sub)
         with self.assertRaises(ValueError):self.s.move(sub,sub)

@@ -79,3 +79,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.16: 추가 기종 선택은 `PlatformPicker` 검색/체크 방식. 검색 변경 시 선택 유지, 취소 시 변경 없음, 중복 제외 및 세대순 정렬.
 
 - v0.9.17: 복수 기종 상세의 ROM 면제 체크박스를 사용자 요청으로 제거. 기존 `rom_required` 값 및 정보 수정 창 설정은 보존. 상세 화면에서 ROM 면제 상태를 변경하는 컨트롤을 다시 추가하지 않음.
+
+- v0.9.18: WUA는 `wua_read_content`/`wua_pack`, `Store.prepare_wua`/`finish_wua`로 수동 한글판 생성. 항상 원본 및 타이틀 구조 유지, 결과 전체 파일 SHA-256 검증 후 등록, 위험 경로/링크 및 변경 없는 결과 거부. WUA/3DS 공통 모델리스 작업 보호. Graphic Pack, WUD/WUX 변환, 실제 에뮬레이터 호환성은 별도 검증/요구 필요.

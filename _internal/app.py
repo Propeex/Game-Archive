@@ -285,7 +285,7 @@ class Main(QMainWindow):
             layout.addWidget(promote)
         return panel
     def promote_version(self,id):
-        if self.manual_session:return self.error('CIA 수동 편집을 완료하거나 취소한 뒤 변경하세요.')
+        if self.manual_session:return self.error('수동 편집을 완료하거나 취소한 뒤 변경하세요.')
         if QMessageBox.question(self,'원작으로도 등록','기존 관련 작품 연결과 등록 파일을 유지하면서 독립 원작으로도 등록할까요?\n작품 폴더는 같은 시리즈의 원작 위치로 이동합니다.')==QMessageBox.StandardButton.Yes:
             self.act(lambda:self.store.promote_version(id),id)
     def relation_list(self,r,isbase):
@@ -332,7 +332,7 @@ class Main(QMainWindow):
         if not self.selected:return
         r=self.store.get(self.selected);d=Editor(self,r['kind'],r)
         if d.exec()==QDialog.DialogCode.Accepted:
-            if self.manual_session:return self.error('CIA 수동 편집 완료 후 정보를 수정하세요.')
+            if self.manual_session:return self.error('수동 편집 완료 후 정보를 수정하세요.')
             self.act(lambda:self.store.update_work(r['id'],**d.values()))
     def context(self,pos):
         it=self.tree.itemAt(pos)
@@ -343,7 +343,7 @@ class Main(QMainWindow):
         if r['kind']=='version':m.addAction('원작으로도 등록',lambda:self.promote_version(r['id']))
         m.addAction('정보 수정',self.edit_node);m.addAction('항목 삭제',self.delete_node);m.exec(self.tree.viewport().mapToGlobal(pos))
     def delete_node(self):
-        if self.manual_session:return self.error('CIA 수동 편집을 완료하거나 취소한 뒤 항목을 삭제하세요.')
+        if self.manual_session:return self.error('수동 편집을 완료하거나 취소한 뒤 항목을 삭제하세요.')
         if not self.selected:return
         r=self.store.get(self.selected)
         if QMessageBox.question(self,'삭제',f"'{r['name']}' 및 하위 등록 정보를 삭제할까요?\n다른 원작에 연결된 하위 관련작품은 보존됩니다. 선택한 작품 자체를 삭제하면 모든 표시 위치와 연결이 제거됩니다.\n파일은 별도 삭제 폴더에 보존됩니다. DB 자동 복원은 지원하지 않습니다.")!=QMessageBox.StandardButton.Yes:return
@@ -435,7 +435,8 @@ class Main(QMainWindow):
         preferred=self.slot_tabs.get(id,'original') if multiple else self.tab
         tabs.setCurrentIndex(roles.index(preferred) if preferred in roles else 0);tabs.currentChanged.connect(tab_changed);tab_changed(tabs.currentIndex())
         if code=='3DS' and self.store.patch_sources(id,False) and any(self.store.status(b)==2 for b in self.store.bundles(id,'update')):body.addWidget(button('업데이트 적용판 생성',lambda:self.apply_update_rom(id)))
-        if self.store.state(id)['patch_ready'] or (code=='3DS' and not self.store.state(id)['archive_only'] and any(p.suffix.lower()=='.cia' for b in self.store.patch_sources(id) for p in self.store.bundle_files(b))):body.addWidget(button('한글판 생성',lambda:self.patch(id)))
+        if code=='WIIU' and self.store.wua_sources(id):body.addWidget(button('한글판 생성',lambda:self.patch_wua(id)))
+        elif code!='WIIU' and (self.store.state(id)['patch_ready'] or (code=='3DS' and not self.store.state(id)['archive_only'] and any(p.suffix.lower()=='.cia' for b in self.store.patch_sources(id) for p in self.store.bundle_files(b)))):body.addWidget(button('한글판 생성',lambda:self.patch(id)))
     def set_slot_tab(self,id,role):
         self.slot_tabs[id]=role;self.tab=role
     def add_tab(self,id):
@@ -643,6 +644,28 @@ class Main(QMainWindow):
                     ctr_rebuild(prepared,s.bundle_files(bundle),s.bundle_root(bundle),out,expected,kind)
                 s.import_bundle(id,'korean',[out])
         self.set_slot_tab(id,'korean');self.run(task)
+    def patch_wua(self,id):
+        if self.manual_session:return self.show_manual_cia()
+        sources=self.store.wua_sources(id)
+        if not sources:return self.error('원본 보관함에 WUA 파일을 등록하세요.')
+        d,f=form_dialog(self,'Wii U 한글판 생성');d.resize(590,240)
+        combo=QComboBox()
+        for b in sources:combo.addItem(self.store.bundle_files(b)[0].name,b['id'])
+        f.addRow('원본 WUA',combo)
+        hint=QLabel('WUA를 분해한 뒤 직접 파일을 교체하거나 패처를 실행합니다. 업데이트/DLC 폴더도 유지합니다. Graphic Pack 런타임 패치는 통합하지 않습니다.');hint.setWordWrap(True);f.addRow(hint)
+        if d.exec()!=QDialog.DialogCode.Accepted:return
+        self.manual_wua(id,combo.currentData())
+    def manual_wua(self,id,bid):
+        if self.manual_session:return self.show_manual_cia()
+        # Use a private temporary directory; the original file is never edited.
+        temp=tempfile.TemporaryDirectory(prefix='GameArchiveManualWUA-');work=Path(temp.name);session={}
+        state={'temp':temp,'work':work,'session':session,'id':id,'name':self.store.get(id)['name'],'format':'WUA'}
+        self.manual_session=state
+        def extract(s):session.update(s.prepare_wua(id,bid,work))
+        def extracted(ok):
+            if not ok:self.finish_manual_cia();return
+            self.show_manual_editor(state)
+        self.run(extract,'WUA 분해 중…',extracted)
     def show_manual_cia(self):
         if self.manual_session:
             dialog=self.manual_session.get('dialog')
@@ -676,16 +699,16 @@ class Main(QMainWindow):
     def show_manual_editor(self,state):
         # Modeless dialog: archive stays usable while the user copies/edits patch files.
         if self.manual_session is not state:return
-        edit=state['session']['edit']
-        dialog=QDialog(self);dialog.setWindowTitle('CIA 수동 한글패치');dialog.setWindowModality(Qt.WindowModality.NonModal);dialog.setModal(False);dialog.resize(600,260)
+        edit=state['session']['edit'];fmt=state.get('format','CIA')
+        dialog=QDialog(self);dialog.setWindowTitle(fmt+' 수동 한글패치');dialog.setWindowModality(Qt.WindowModality.NonModal);dialog.setModal(False);dialog.resize(600,260)
         state['dialog']=dialog;layout=QVBoxLayout(dialog)
         title=QLabel(state['name']);title.setWordWrap(True);layout.addWidget(title)
-        label=QLabel('메인 화면의 한글패치 탭을 자유롭게 이용할 수 있습니다. 분해된 폴더에서 패치한 뒤 확인을 누르세요. ExtractedRomFS, ExtractedExeFS, DecryptedExHeader.bin을 수정할 수 있습니다.');label.setWordWrap(True);layout.addWidget(label)
+        label=QLabel('본편(00050000), 업데이트(0005000e), DLC(0005000c) 타이틀 폴더 안의 code/content/meta를 패치하세요. 업데이트가 같은 파일을 덮어쓸 수 있으므로 패치 설명을 확인하세요. 타이틀 폴더 이름은 변경하지 마세요. 메인 화면 한글패치 탭도 이용할 수 있습니다.' if fmt=='WUA' else '메인 화면의 한글패치 탭을 자유롭게 이용할 수 있습니다. 분해된 폴더에서 패치한 뒤 확인을 누르세요. ExtractedRomFS, ExtractedExeFS, DecryptedExHeader.bin을 수정할 수 있습니다.');label.setWordWrap(True);layout.addWidget(label)
         field=QLineEdit(str(edit));field.setReadOnly(True);layout.addWidget(field)
         def open_folder():QDesktopServices.openUrl(QUrl.fromLocalFile(str(edit)))
         layout.addWidget(button('작업 폴더 열기',open_folder))
         box=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
-        box.button(QDialogButtonBox.StandardButton.Ok).setText('확인 · CIA 재조립')
+        box.button(QDialogButtonBox.StandardButton.Ok).setText('확인 · '+fmt+' 재조립')
         box.button(QDialogButtonBox.StandardButton.Cancel).setText('작업 취소')
         def cancel():
             if self.job:return
@@ -698,22 +721,25 @@ class Main(QMainWindow):
             dialog.hide()
             def task(s):
                 if not s.get(state['id']):raise ValueError('작업 대상 게임이 없습니다.')
-                out=state['work']/'output.cia';out.unlink(missing_ok=True)
-                ctr_manual_rebuild(state['session'],out,state['expected'],getattr(s,'progress',None));s.import_bundle(state['id'],'korean',[out])
+                if fmt=='WUA':s.finish_wua(state['id'],state['session'],state['work'])
+                else:
+                    out=state['work']/'output.cia';out.unlink(missing_ok=True)
+                    ctr_manual_rebuild(state['session'],out,state['expected'],getattr(s,'progress',None));s.import_bundle(state['id'],'korean',[out])
             def rebuilt(ok):
                 if ok:
                     self.finish_manual_cia();self.set_slot_tab(state['id'],'korean');self.refresh(state['id'])
                 else:self.show_manual_cia()
-            self.run(task,'CIA 재조립 중…',rebuilt)
+            self.run(task,fmt+' 재조립 중…',rebuilt)
         box.accepted.connect(rebuild);box.rejected.connect(cancel);dialog.rejected.connect(cancel);layout.addWidget(box)
         # Persistent status bar controls restore the dialog even after switching games.
-        panel=QWidget();row=QHBoxLayout(panel);row.setContentsMargins(4,2,4,2);row.addWidget(QLabel('CIA 수동 편집 중'))
+        panel=QWidget();row=QHBoxLayout(panel);row.setContentsMargins(4,2,4,2);row.addWidget(QLabel(fmt+' 수동 편집 중'))
         row.addWidget(button('작업 창 열기',self.show_manual_cia));row.addWidget(button('작업 폴더',open_folder))
         state['panel']=panel;self.statusBar().addPermanentWidget(panel)
         self.set_slot_tab(state['id'],'patch' if 'patch' in self.store.roles(state['id']) else 'original');self.refresh(state['id'])
         dialog.show();open_folder()
     def patch(self,id):
         if self.manual_session:return self.show_manual_cia()
+        if self.store.get(id)['platform']=='WIIU':return self.patch_wua(id)
         if self.store.get(id)['platform']=='3DS':
             if any(p.suffix.lower()=='.cia' for b in self.store.patch_sources(id) for p in self.store.bundle_files(b)):
                 files=[p for bundle in self.store.active_patches(id) for p in self.store.bundle_files(bundle)]
@@ -838,7 +864,7 @@ class Main(QMainWindow):
         def empty():
             if self.job:return
             if self.manual_session:
-                self.error('CIA 수동 편집을 완료하거나 취소한 뒤 휴지통을 비우세요.');return
+                self.error('수동 편집을 완료하거나 취소한 뒤 휴지통을 비우세요.');return
             if QMessageBox.question(d,'휴지통 비우기','휴지통의 모든 게임 파일과 BIOS를 영구 삭제할까요?\n복구할 수 없습니다. 현재 보관 중인 게임 및 별도 보관된 삭제 항목은 유지됩니다.',QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
             d.accept()
             self.run(lambda store:store.empty_trash(),'휴지통 비우는 중…')
@@ -851,13 +877,13 @@ class Main(QMainWindow):
         p,_=QFileDialog.getSaveFileName(self,'DB 내보내기','GameArchive.sqlite3','SQLite (*.sqlite3)')
         if p:self.act(lambda:self.store.backup(p))
     def import_db(self):
-        if self.manual_session:return self.error('CIA 수동 편집을 완료하거나 취소한 뒤 DB를 가져오세요.')
+        if self.manual_session:return self.error('수동 편집을 완료하거나 취소한 뒤 DB를 가져오세요.')
         p,_=QFileDialog.getOpenFileName(self,'DB 가져오기','','SQLite (*.sqlite3)')
         if p and QMessageBox.question(self,'가져오기','현재 등록 정보를 교체합니다. 기존 데이터는 백업합니다. 실제 게임 파일은 이동하지 않습니다.')==QMessageBox.StandardButton.Yes:self.act(lambda:(self.store.restore_db(p),self.store.migrate_rom_names()),'')
     def closeEvent(self,e):
         if self.job:e.ignore();return
         if self.manual_session:
-            self.statusBar().showMessage('CIA 수동 편집 완료 또는 취소 후 종료하세요.',5000);self.show_manual_cia();e.ignore();return
+            self.statusBar().showMessage('수동 편집 완료 또는 취소 후 종료하세요.',5000);self.show_manual_cia();e.ignore();return
         if self.update_check and self.update_check.isRunning():
             self.statusBar().showMessage('업데이트 확인 중 · 잠시 후 닫기',2000);e.ignore();return
         try:self.store.backup();self.store.db.close();e.accept()

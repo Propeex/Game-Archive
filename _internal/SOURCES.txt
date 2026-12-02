@@ -494,3 +494,5 @@ BIOS reference metadata: https://docs.libretro.com/library/bios/ ; https://githu
 CIA CFA normalization: https://github.com/3DSGuy/Project_CTR/blob/makerom-v0.19.0/makerom/src/cia.c ; makerom/src/ncch.c
 
 CIA version and sparse index handling: Project_CTR makerom-v0.19.0 makerom/src/cia.c, user_settings.c, tik.c, tik.h, tmd.c.
+
+WUA/ZArchive v1 형식 참고: https://github.com/Exzap/ZArchive/tree/v0.1.2 (MIT No Attribution), include/zarchive/zarchivecommon.h, src/zarchivereader.cpp, src/zarchivewriter.cpp, README.md. Zstandard 압축: https://docs.python.org/3/library/compression.zstd.html 및 https://pypi.org/project/backports.zstd/. 자체 Python 호환 읽기/쓰기 구현; 외부 ZArchive 실행 파일 배포 없음.

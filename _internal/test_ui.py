@@ -248,6 +248,32 @@ class UITests(unittest.TestCase):
         self.assertIsNone(section.parent())
         self.assertEqual(len(container.findChildren(QTabWidget)),0)
         self.app.processEvents()
+    def test_wua_manual_ui(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from core import wua_pack
+        series=self.s.create('series','Wii U');g=self.s.create('game','WUA 게임',series,2013,'WIIU')
+        root=Path(self.t.name)/'fixture';base=root/'0005000012345678_v0'
+        for part in ('code','content','meta'):(base/part).mkdir(parents=True)
+        (base/'code'/'game.rpx').write_bytes(b'fixture')
+        (base/'meta'/'meta.xml').write_bytes(b'<menu/>')
+        (base/'content'/'text.bin').write_bytes(b'fixture')
+        source=Path(self.t.name)/'base.wua';wua_pack(root,source)
+        bid=self.s.import_bundle(g,'original',[source],'일본')
+        self.w.refresh(g)
+        self.assertTrue(any(b.text()=='한글판 생성' for b in self.w.findChildren(QPushButton)))
+        tmp=tempfile.TemporaryDirectory(dir=self.t.name);work=Path(tmp.name)
+        session=self.s.prepare_wua(g,bid,work)
+        state={'temp':tmp,'work':work,'session':session,'id':g,'name':'WUA 게임','format':'WUA'}
+        self.w.manual_session=state
+        try:
+            with patch('app.QDesktopServices.openUrl',return_value=True):self.w.show_manual_editor(state)
+            self.assertEqual(state['dialog'].windowTitle(),'WUA 수동 한글패치')
+            self.assertFalse(state['dialog'].isModal())
+            self.assertTrue(any('WUA 재조립' in b.text() for b in state['dialog'].findChildren(QPushButton)))
+            self.assertFalse(self.w.close())
+        finally:self.w.finish_manual_cia()
+        self.assertFalse(work.exists())
     def test_multiplatform_details_no_rom_checkbox(self):
         from PySide6.QtWidgets import QCheckBox,QSplitter
         series=self.s.create('series','복수 기종 테스트')

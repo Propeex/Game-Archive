@@ -338,6 +338,28 @@ class Store(Archive):
         return True
     def is_updated(self,b):
         return bool(self.db.execute('SELECT 1 FROM applied_updates WHERE bundle=?',(b['id'],)).fetchone())
+    def wua_sources(self,id):
+        if self.get(id)['platform']!='WIIU':return []
+        return [b for b in self.bundles(id,'original') if self.status(b)==2 and len(json.loads(b['manifest']))==1 and self.bundle_files(b)[0].suffix.lower()=='.wua']
+    def prepare_wua(self,id,bid,work):
+        b=next((b for b in self.wua_sources(id) if b['id']==bid),None)
+        if not b:raise ValueError('WUA 원본이 누락되었거나 올바르지 않습니다.')
+        src=self.bundle_files(b)[0];progress=getattr(self,'progress',None)
+        expected=next(iter(json.loads(b['manifest']).values()))
+        if digest(src,progress=progress,stage='등록 원본 SHA-256 확인')!=expected:raise ValueError('등록된 원본 WUA가 변경되었습니다.')
+        edit=Path(work)/'WUA_Unpacked'
+        result=wua_read_content(src,edit,progress)
+        return {'edit':edit,'original':result,'source':bid,'hash':expected}
+    def finish_wua(self,id,session,work):
+        b=next((b for b in self.wua_sources(id) if b['id']==session['source']),None)
+        if not b:raise ValueError('작업 대상 원본이 누락되었습니다.')
+        src=self.bundle_files(b)[0];progress=getattr(self,'progress',None)
+        if digest(src,progress=progress,stage='등록 원본 SHA-256 확인')!=session['hash']:raise ValueError('작업 중 원본 WUA가 변경되었습니다.')
+        out=Path(work)/(canonical_name(self.get(id)['name'],'korean')+'.wua')
+        out.unlink(missing_ok=True)
+        wua_pack(session['edit'],out,progress,session['original'])
+        try:return self.import_bundle(id,'korean',[out])
+        finally:out.unlink(missing_ok=True)
     def patch_sources(self,id,prefer_updated=True):
         rows=[b for b in self.bundles(id,'original') if self.status(b)==2 and len(json.loads(b['manifest']))==1]
         if self.get(id)['platform']=='3DS':
@@ -488,6 +510,10 @@ class Store(Archive):
             source=Path(paths[0])
             if source.is_dir() and source.name.casefold() in ('romfs','extractedromfs','exefs','extractedexefs'):
                 plan={Path(source.name)/k:v for k,v in plan.items()}
+        if code=='WIIU' and role=='patch' and len(paths)==1:
+            source=Path(paths[0])
+            if source.is_dir() and source.name.casefold() in ('code','content','meta','aoc'):
+                plan={Path(source.name)/k:v for k,v in plan.items()}
         if code=='PC':raise ValueError('PC는 정보만 등록합니다.')
         if role=='dlc':
             if code!='3DS' or len(plan)!=1 or next(iter(plan.values())).suffix.lower()!='.cia':raise ValueError('3DS DLC CIA 한 개를 등록하세요.')
@@ -508,7 +534,7 @@ class Store(Archive):
         bid=uuid.uuid4().hex; root=self.role_path(id,role)/bid; root.mkdir(parents=True,exist_ok=False)
         base=canonical_name(row['name'],role,region,applied_update is not None)
         # Single files rename except fixed-name systems. Complex sets preserve exact names/paths to avoid broken references.
-        mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and not (code=='3DS' and role=='patch' and src.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.7z','.rar')) and (role=='patch' or not pinfo.get('keep')) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
+        mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and not (code=='WIIU' and role=='patch') and not (code=='3DS' and role=='patch' and src.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.7z','.rar')) and (role=='patch' or not pinfo.get('keep')) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
         # Flat CUE/M3U/CCD groups can be renamed safely when all internal references are rewritten.
         simple=not pinfo.get('keep') and role in ('original','korean') and len(plan)>1 and all(len(k.parts)==1 for k in plan) and not any(k.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi','.zip','.7z','.rar') for k in plan)
         if simple:
@@ -711,6 +737,277 @@ def bios_zip_match(path,expected):
     except (OSError,RuntimeError,ValueError,zipfile.BadZipFile,NotImplementedError):return False
 
 # CI appends the official upstream ZIP as a base64 constant, preserving the v0.4 update allowlist.
+
+# Wii U Archive (ZArchive v1). Format reference: Exzap/ZArchive v0.1.2,
+# zarchivecommon.h, zarchivereader.cpp and zarchivewriter.cpp (MIT-0).
+# No encrypted-disc handling or external executable is needed.
+WUA_BLOCK=65536
+WUA_MAX_BYTES=128*1024**3
+WUA_META_LIMIT=64*1024**2
+WUA_MAGIC=0x169f52d6
+WUA_VERSION=0x61bf3a01
+
+def wua_zstd():
+    try:
+        from compression import zstd
+    except ImportError:
+        from backports import zstd
+    return zstd
+
+def wua_safe_name(name):
+    if (not name or name in ('.','..') or name[-1] in ' .' or
+        re.search(r'[<>:"/\\|?*\x00-\x1f]',name) or
+        re.fullmatch(r'(?i)(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])',name.split('.')[0].rstrip(' '))):
+        raise ValueError('WUA에 안전하지 않은 파일 이름이 있습니다: '+repr(name))
+    try:raw=name.encode('cp1252')
+    except UnicodeError:raise ValueError('WUA 형식에서 지원하지 않는 파일 이름: '+repr(name))
+    if len(raw)>255:raise ValueError('WUA 파일 이름이 너무 깁니다.')
+    return raw
+
+def wua_title_layout(dirs,files):
+    roots={p[0] for p in dirs if len(p)==1}
+    if not roots or any(len(p)<2 or p[0] not in roots for p in files):
+        raise ValueError('WUA 최상위에는 타이틀 폴더만 있어야 합니다.')
+    if any(not re.fullmatch(r'[0-9a-fA-F]{16}_v[0-9]+',r) for r in roots):
+        raise ValueError('WUA 타이틀 폴더 이름은 16자리 Title ID_v버전 형식이어야 합니다.')
+    bases=[r for r in roots if r.lower().startswith('00050000')]
+    if not bases:raise ValueError('WUA에 Wii U 본편 타이틀이 없습니다.')
+    for r in bases:
+        if not all((r,part) in dirs for part in ('code','content','meta')) or (r,'meta','meta.xml') not in files:
+            raise ValueError('WUA 본편의 code/content/meta 또는 meta.xml이 누락되었습니다: '+r)
+        if not any(len(p)==3 and p[:2]==(r,'code') and p[2].lower().endswith('.rpx') for p in files):
+            raise ValueError('WUA 본편의 RPX 실행 파일이 누락되었습니다: '+r)
+    return tuple(sorted(roots))
+
+def wua_reparse(path):
+    st=path.lstat()
+    return path.is_symlink() or bool(getattr(st,'st_file_attributes',0)&0x400)
+
+def wua_folder_plan(root):
+    import stat
+    root=Path(root)
+    if not root.is_dir() or wua_reparse(root):raise ValueError('올바른 WUA 작업 폴더가 아닙니다.')
+    dirs=set();files={};seen=set();total=0
+    for folder,subdirs,names in os.walk(root,followlinks=False):
+        parent=Path(folder)
+        for name in sorted([*subdirs,*names]):
+            wua_safe_name(name);p=parent/name;parts=p.relative_to(root).parts
+            key=tuple(x.casefold() for x in parts)
+            if len(parts)>64 or key in seen or wua_reparse(p):raise ValueError('WUA 작업 폴더에 중복 경로 또는 링크가 있습니다.')
+            seen.add(key)
+            if len(seen)>1000000:raise ValueError('WUA 파일 수 제한 초과')
+            st=p.lstat()
+            if stat.S_ISDIR(st.st_mode):dirs.add(parts)
+            elif stat.S_ISREG(st.st_mode):
+                files[parts]=(p,st.st_size);total+=st.st_size
+            else:raise ValueError('WUA는 일반 파일과 폴더만 지원합니다.')
+    if not files or not 0<total<=WUA_MAX_BYTES:raise ValueError('WUA 작업 데이터 크기 제한 초과 또는 빈 데이터')
+    return dirs,files,total,wua_title_layout(dirs,files)
+
+def wua_read_exact(f,offset,size):
+    f.seek(offset);data=f.read(size)
+    if len(data)!=size:raise ValueError('잘린 WUA 파일')
+    return data
+
+def wua_footer_hash(f,size,footer,progress=None):
+    h=hashlib.sha256();f.seek(0);left=size-144;done=0;last=0
+    report_progress(progress,'WUA 무결성 검사',0,size)
+    while left:
+        b=f.read(min(left,4*1024**2))
+        if not b:raise ValueError('잘린 WUA 파일')
+        h.update(b);left-=len(b);done+=len(b)
+        if time.monotonic()-last>=0.25:
+            report_progress(progress,'WUA 무결성 검사',done,size);last=time.monotonic()
+    h.update(footer[:96]+bytes(32)+footer[128:])
+    if h.digest()!=footer[96:128]:raise ValueError('WUA 내부 SHA-256 불일치')
+    report_progress(progress,'WUA 무결성 검사',size,size)
+
+def wua_index(f,progress=None):
+    import struct
+    f.seek(0,2);size=f.tell()
+    if not 144<size<=WUA_MAX_BYTES+6*WUA_META_LIMIT:raise ValueError('지원하지 않는 WUA 크기')
+    footer=wua_read_exact(f,size-144,144)
+    values=struct.unpack('>12Q32sQII',footer)
+    if values[-3:]!=(size,WUA_VERSION,WUA_MAGIC):raise ValueError('지원하지 않는 WUA/ZArchive 형식')
+    sections=list(zip(values[:12:2],values[1:12:2]))
+    data,records,names,tree,meta_dir,meta=sections
+    end=0
+    for offset,length in sections:
+        if offset<end or offset+length>size-144:raise ValueError('잘못된 WUA 영역')
+        end=offset+length
+    if data[0]!=0 or meta_dir[1] or meta[1] or end!=size-144:raise ValueError('지원하지 않는 WUA 메타데이터')
+    if any(n>WUA_META_LIMIT for _,n in sections[1:]) or not records[1] or records[1]%40 or not tree[1] or tree[1]%16:
+        raise ValueError('잘못된 WUA 인덱스')
+    if tree[1]//16>1000001:raise ValueError('WUA 파일 수 제한 초과')
+    wua_footer_hash(f,size,footer,progress)
+    offsets=wua_read_exact(f,*records);name_data=wua_read_exact(f,*names);nodes=wua_read_exact(f,*tree)
+    count=len(nodes)//16
+    def entry(i):return struct.unpack_from('>IIII',nodes,i*16)
+    def get_name(i):
+        if not 0<=i<len(name_data):raise ValueError('잘못된 WUA 이름 인덱스')
+        n=name_data[i];i+=1
+        if n&128:
+            if i>=len(name_data):raise ValueError('잘린 WUA 이름')
+            n=(n&127)|(name_data[i]<<7);i+=1
+        if not n or i+n>len(name_data):raise ValueError('잘못된 WUA 이름 길이')
+        try:name=name_data[i:i+n].decode('cp1252')
+        except UnicodeError:raise ValueError('지원하지 않는 WUA 파일 이름 인코딩')
+        wua_safe_name(name);return name
+    root=entry(0)
+    if root[0]!=0x7fffffff:raise ValueError('잘못된 WUA 루트')
+    dirs=set();files={};seen={0};paths=set();pending=[(0,())];total=0;max_end=0
+    while pending:
+        idx,parent=pending.pop();flag,start,n,reserved=entry(idx)
+        if flag&0x80000000 or reserved or start>count or n>count-start or (n and start==0):
+            raise ValueError('잘못된 WUA 디렉터리 인덱스')
+        for child in range(start,start+n):
+            if child in seen:raise ValueError('WUA 순환 또는 중복 노드')
+            seen.add(child);flag,lo,sz,hi=entry(child)
+            name=get_name(flag&0x7fffffff);path=parent+(name,);key=tuple(p.casefold() for p in path)
+            if key in paths or len(path)>64:raise ValueError('중복 또는 너무 깊은 WUA 경로')
+            paths.add(key)
+            if flag&0x80000000:
+                offset=lo|((hi&65535)<<32);length=sz|((hi>>16)<<32)
+                total+=length;max_end=max(max_end,offset+length)
+                if total>WUA_MAX_BYTES or max_end>WUA_MAX_BYTES:raise ValueError('WUA 압축 해제 크기 제한 초과')
+                files[path]=(offset,length)
+            else:dirs.add(path);pending.append((child,path))
+    if len(seen)!=count or not files or not total:raise ValueError('잘못된 WUA 파일 트리')
+    titles=wua_title_layout(dirs,files)
+    ranges=sorted((offset,offset+length) for offset,length in files.values() if length)
+    for prev,cur in zip(ranges,ranges[1:]):
+        if cur[0]<prev[1]:raise ValueError('WUA 파일 데이터가 겹칩니다.')
+    blocks=(max_end+WUA_BLOCK-1)//WUA_BLOCK
+    if len(offsets)//40!=(blocks+15)//16:raise ValueError('WUA 블록 인덱스 불일치')
+    block_offsets=[];pos=0
+    for i in range(0,len(offsets),40):
+        start,*lengths=struct.unpack_from('>Q16H',offsets,i)
+        if start!=pos:raise ValueError('WUA 압축 블록 위치 불일치')
+        for n in lengths:
+            if len(block_offsets)==blocks:break
+            n+=1
+            if pos+n>data[1]:raise ValueError('WUA 압축 블록 범위 오류')
+            block_offsets.append((pos,n));pos+=n
+    if pos!=data[1]:raise ValueError('WUA 압축 데이터 길이 불일치')
+    return dirs,files,block_offsets,total,titles
+
+def wua_read_content(source,destination=None,progress=None):
+    source=Path(source)
+    if source.suffix.lower()!='.wua' or not source.is_file() or wua_reparse(source):
+        raise ValueError('일반 WUA 파일을 선택하세요.')
+    zstd=wua_zstd();dest=Path(destination) if destination is not None else None
+    with source.open('rb') as f:
+        dirs,files,blocks,total,titles=wua_index(f,progress)
+        if dest is not None:
+            if os.path.lexists(dest):raise ValueError('WUA 작업 폴더가 이미 존재합니다.')
+            if shutil.disk_usage(dest.parent).free<total:raise ValueError('WUA 분해에 필요한 저장 공간이 부족합니다.')
+            dest.mkdir()
+        manifest={};cached=-1;block=b'';done=0;last=0
+        stage='WUA 분해 중' if dest is not None else 'WUA 재조립 데이터 검증'
+        try:
+            if dest is not None:
+                for parts in sorted(dirs,key=lambda p:(len(p),p)):dest.joinpath(*parts).mkdir()
+            report_progress(progress,stage,0,total)
+            for parts,(offset,length) in sorted(files.items(),key=lambda kv:kv[1][0]):
+                h=hashlib.sha256()
+                with (dest.joinpath(*parts).open('xb') if dest is not None else no_dolphin()) as out:
+                    left=length
+                    while left:
+                        index,inside_block=divmod(offset,WUA_BLOCK)
+                        if index!=cached:
+                            raw=wua_read_exact(f,*blocks[index])
+                            if len(raw)==WUA_BLOCK:block=raw
+                            else:
+                                dec=zstd.ZstdDecompressor(options={zstd.DecompressionParameter.window_log_max:16})
+                                block=dec.decompress(raw,max_length=WUA_BLOCK+1)
+                                if len(block)!=WUA_BLOCK or not dec.eof or dec.unused_data:
+                                    raise ValueError('손상된 WUA 압축 블록')
+                            cached=index
+                        n=min(left,WUA_BLOCK-inside_block);chunk=block[inside_block:inside_block+n]
+                        if out is not None:out.write(chunk)
+                        h.update(chunk);offset+=n;left-=n;done+=n
+                        if time.monotonic()-last>=0.25:
+                            report_progress(progress,stage,done,total);last=time.monotonic()
+                manifest[parts]=h.hexdigest()
+            report_progress(progress,stage,total,total)
+        except Exception:
+            if dest is not None:shutil.rmtree(dest,ignore_errors=True)
+            raise
+    return {'titles':titles,'dirs':dirs,'manifest':manifest}
+
+def wua_pack(root,out,progress=None,original=None):
+    import struct
+    from collections import deque
+    root=Path(root);out=Path(out)
+    if out.suffix.lower()!='.wua' or os.path.lexists(out) or inside(out,root):raise ValueError('잘못된 WUA 결과 경로')
+    dirs,files,total,titles=wua_folder_plan(root)
+    if original is not None and titles!=original['titles']:raise ValueError('본편/업데이트/DLC 타이틀 폴더가 변경되었습니다.')
+    if shutil.disk_usage(out.parent).free<total+min(64*1024**2,total+WUA_BLOCK):
+        raise ValueError('WUA 재조립에 필요한 저장 공간이 부족합니다.')
+    zstd=wua_zstd();manifest={};loc={};records=[];pending=bytearray();done=0;last=0;block_count=0
+    h=hashlib.sha256()
+    try:
+        with out.open('xb') as f:
+            def emit(data):
+                f.write(data);h.update(data)
+            def write_block(data):
+                nonlocal block_count
+                compressed=zstd.compress(data,level=6)
+                if len(compressed)>=WUA_BLOCK:compressed=data
+                if block_count%16==0:records.append([f.tell(),*[0]*16])
+                records[-1][1+block_count%16]=len(compressed)-1;block_count+=1
+                emit(compressed)
+            report_progress(progress,'WUA 재조립 중',0,total)
+            for parts,(path,length) in sorted(files.items()):
+                if wua_reparse(path):raise ValueError('작업 중 파일이 링크로 변경되었습니다.')
+                loc[parts]=(done,length);fh=hashlib.sha256();actual=0
+                with path.open('rb') as src:
+                    for chunk in iter(lambda:src.read(1024*1024),b''):
+                        actual+=len(chunk);done+=len(chunk);fh.update(chunk)
+                        if actual>length:raise ValueError('재조립 중 파일 크기가 변경되었습니다.')
+                        pending.extend(chunk)
+                        n=len(pending)//WUA_BLOCK*WUA_BLOCK
+                        for j in range(0,n,WUA_BLOCK):write_block(bytes(pending[j:j+WUA_BLOCK]))
+                        del pending[:n]
+                        if time.monotonic()-last>=0.25:
+                            report_progress(progress,'WUA 재조립 중',done,total);last=time.monotonic()
+                if actual!=length:raise ValueError('재조립 중 파일 크기가 변경되었습니다.')
+                manifest[parts]=fh.hexdigest()
+            if original is not None and manifest==original['manifest'] and dirs==original['dirs']:
+                raise ValueError('수정된 게임 파일이 없습니다. 패치를 적용한 후 다시 확인하세요.')
+            if pending:write_block(bytes(pending)+bytes(WUA_BLOCK-len(pending)))
+            sections=[(0,f.tell())];emit(bytes((-f.tell())%8))
+            start=f.tell()
+            for record in records:emit(struct.pack('>Q16H',*record))
+            sections.append((start,f.tell()-start))
+            name_offsets={};start=f.tell()
+            for name in sorted({parts[-1] for parts in [*dirs,*files]}):
+                raw=wua_safe_name(name);name_offsets[name]=f.tell()-start;n=len(raw)
+                emit(bytes([n]) if n<128 else bytes([(n&127)|128,n>>7]));emit(raw)
+            sections.append((start,f.tell()-start))
+            children={p:[] for p in [(),*dirs]}
+            for parts in [*dirs,*files]:children[parts[:-1]].append(parts)
+            for items in children.values():items.sort(key=lambda p:wua_safe_name(p[-1]).lower())
+            queue=deque([()]);next_index=1;start=f.tell()
+            while queue:
+                p=queue.popleft();name=0x7fffffff if not p else name_offsets[p[-1]]
+                if p in files:
+                    off,length=loc[p]
+                    emit(struct.pack('>IIII',name|0x80000000,off&0xffffffff,length&0xffffffff,((length>>32)<<16)|(off>>32)))
+                else:
+                    kids=children[p];emit(struct.pack('>IIII',name,next_index,len(kids),0))
+                    next_index+=len(kids);queue.extend(kids)
+            sections.append((start,f.tell()-start));sections.extend([(f.tell(),0)]*2)
+            footer=struct.pack('>12Q32sQII',*(x for pair in sections for x in pair),bytes(32),f.tell()+144,WUA_VERSION,WUA_MAGIC)
+            h.update(footer);f.write(footer[:96]+h.digest()+footer[128:])
+        report_progress(progress,'WUA 재조립 중',total,total)
+        checked=wua_read_content(out,None,progress)
+        if checked['titles']!=titles or checked['dirs']!=dirs or checked['manifest']!=manifest:
+            raise ValueError('WUA 재조립 결과가 작업 파일과 일치하지 않습니다.')
+        return checked
+    except Exception:
+        out.unlink(missing_ok=True);raise
+
 XDELTA_PAYLOAD=''
 XDELTA_ZIP_SHA256='d48f7651d86b78fdca397057b46601f89131f37219675df736db70af44ec3379'
 
