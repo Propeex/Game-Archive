@@ -73,3 +73,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.13: `NS`/`NS2`가 canonical 기종 코드. `NSW`/`NSW2`는 입력 및 검색 호환 별칭만 유지. `Store.upgrade`에서 백업 후 nodes의 기존 코드를 변환. 지원하지 않는 BIOS 자료 및 파일 경로 변경 금지.
 
 - v0.9.14: `edition`은 숨은 기종별 파일 슬롯으로 기존 작품 아래에 저장, 원작·관련 관계 대상 아님. 기존 nodes 행의 플랫폼 및 기존 파일 경로를 유지. `platform_active`로 비활성 빈 슬롯 보존, `platform_rows`로 표시 순서, `collect_slot` 및 `collect`로 개별/전체 수집. 자동 추천은 전체 수집 완료 필요.
+
+- v0.9.15: 트리 시작 상태는 항상 전체 접힘. `refresh`에서 빈 펼침 집합은 전체 접힘으로 처리하고 같은 선택의 자동 갱신은 조상 경로도 자동 펼치지 않음. 검색 해제 시 검색 전 펼침 상태 복원.

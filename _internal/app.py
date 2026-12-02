@@ -145,7 +145,7 @@ class UpdateCheck(QThread):
 
 class Main(QMainWindow):
     def __init__(self,root=ROOT,data=None):
-        super().__init__();self.store=Store(root,data);self.selected=None;self.job=None;self.manual_session=None;self.tab='original';self.slot_tabs={};self.lastsig=None;self.update_temp=None;self.update_check=None;self.setWindowTitle('Game Archive  ·  v'+updater.VERSION);self.resize(1170,790);self.setMinimumSize(780,530)
+        super().__init__();self.store=Store(root,data);self.selected=None;self.job=None;self.manual_session=None;self.tab='original';self.slot_tabs={};self.search_opened=None;self.lastsig=None;self.update_temp=None;self.update_check=None;self.setWindowTitle('Game Archive  ·  v'+updater.VERSION);self.resize(1170,790);self.setMinimumSize(780,530)
         w=QWidget();self.setCentralWidget(w);outer=QVBoxLayout(w);outer.setContentsMargins(18,16,18,12);bar=QHBoxLayout();outer.addLayout(bar);title=QLabel('GAME ARCHIVE');title.setObjectName('brand');bar.addWidget(title);bar.addStretch();menu=QMenu(self);menu.addAction('데이터베이스 내보내기',self.export_db);menu.addAction('데이터베이스 가져오기',self.import_db);menu.addAction('파일 무결성 검사',self.verify);menu.addAction('3DS seeddb 등록',lambda checked=False:self.seeddb_guide());settings=QPushButton();settings.setIcon(QIcon(str(Path(__file__).with_name('settings.svg'))));settings.setToolTip('설정');settings.setMenu(menu)
         split=QSplitter();outer.addWidget(split,1);left=QWidget();ll=QVBoxLayout(left);ll.setContentsMargins(0,0,8,0);split.addWidget(left);ll.addWidget(QLabel('라이브러리'));self.search=QLineEdit();self.search.setPlaceholderText('시리즈, 게임, 기종 검색');ll.addWidget(self.search);self.search.textChanged.connect(self.filter);self.tree=Tree(self);ll.addWidget(self.tree,1);self.tree.currentItemChanged.connect(self.selection);self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu);self.tree.customContextMenuRequested.connect(self.context);ll.addWidget(button('시리즈 생성',self.series))
         right=QWidget();rl=QVBoxLayout(right);rl.setContentsMargins(10,0,0,0);split.addWidget(right);split.setSizes([390,780]);split.setStretchFactor(1,1);a=QHBoxLayout();rl.addLayout(a);self.crumb=QLabel('');self.crumb.setWordWrap(True);a.addWidget(self.crumb,1);self.edit=button('정보 수정',self.edit_node);a.addWidget(self.edit);self.remove=button('항목 삭제',self.delete_node);a.addWidget(self.remove);scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(QFrame.Shape.NoFrame);rl.addWidget(scroll,1);body=QWidget();self.body=QVBoxLayout(body);self.body.setAlignment(Qt.AlignmentFlag.AlignTop);scroll.setWidget(body);trash=button('',self.trash_dialog);trash.setIcon(QIcon(str(Path(__file__).with_name('trash.svg'))));trash.setToolTip('휴지통');bar.addWidget(trash);bar.addWidget(settings);self.edit.hide();self.remove.hide();QTimer.singleShot(30,self.initial_refresh);self.timer=QTimer(self);self.timer.timeout.connect(self.sync);self.timer.start(3500)
@@ -175,15 +175,24 @@ class Main(QMainWindow):
                 QMessageBox.information(self,'파일명 변경',f'{count}개 묶음 변경 완료. 다음 파일은 원본을 보존하기 위해 건너뛰었습니다.\n'+'\n'.join(issues[:20]))
             elif count:self.statusBar().showMessage(f'{count}개 파일 묶음 이름 변경 완료',7000)
         except Exception as e:self.error(e)
+    def expanded_ids(self):
+        opened=set();it=QTreeWidgetItemIterator(self.tree)
+        while it.value():
+            if it.value().isExpanded():opened.add(it.value().data(0,USER))
+            it+=1
+        return opened
+    def restore_expanded(self,opened):
+        it=QTreeWidgetItemIterator(self.tree)
+        while it.value():
+            item=it.value();item.setExpanded(item.childCount()>0 and item.data(0,USER) in opened)
+            it+=1
     def refresh(self,id=None):
         if id and self.store.db.execute('SELECT 1 FROM nodes WHERE id=?',(id,)).fetchone():id=self.store.owner(id)
         self.store.prune_missing()
         current=self.tree.currentItem();preferred=current.parent().data(0,USER) if current and current.parent() else None
-        opened=set();it=QTreeWidgetItemIterator(self.tree)
-        while it.value():
-            x=it.value();
-            if x.isExpanded():opened.add(x.data(0,USER))
-            it+=1
+        opened=self.expanded_ids()
+        # A passive refresh must never reopen categories, even when all are closed.
+        navigate=id is not None and id!=self.selected
         self.tree.blockSignals(True);self.tree.clear();found=None;collections={}
         def collected(id):
             if id not in collections:collections[id]=self.store.collect(id)
@@ -199,21 +208,25 @@ class Main(QMainWindow):
             statuses=([status] if game else [])+[v for group in children for v in group];n=2 if statuses and all(v==2 for v in statuses) else 1 if any(v>0 for v in statuses) else 0;display=status if game else n;prefix=['○','◐','●'][display];recommended=game and nid in self.store.recommendations(nid);x.setText(0,prefix+'  '+('★ ' if recommended else '')+text);x.setForeground(0,QColor(game_color(display,recommended,self.store.any_rom_required(nid)) if game else '#ececec'))
             if not game:
                 font=x.font(0);font.setBold(True);x.setFont(0,font)
-            x.setExpanded(nid in opened or not opened)
             if nid==id:found=x
             return statuses
         for r in self.store.children():add(r,self.tree)
-        self.tree.setCurrentItem(found);
-        if found:
+        self.tree.setCurrentItem(found)
+        self.restore_expanded(opened)
+        if found and navigate:
             ancestor=found.parent()
             while ancestor:ancestor.setExpanded(True);ancestor=ancestor.parent()
             self.tree.scrollToItem(found)
-        self.tree.blockSignals(False);self.selected=id if found else None;self.filter(self.search.text());self.render();self.lastsig=self.signature()
-    def filter(self,text):
+        self.tree.blockSignals(False);self.selected=id if found else None;self.filter(self.search.text(),False);self.render();self.lastsig=self.signature()
+    def filter(self,text,reveal=True):
         q=text.casefold().strip()
+        if reveal:
+            if q and self.search_opened is None:self.search_opened=self.expanded_ids()
+            elif not q and self.search_opened is not None:
+                self.restore_expanded(self.search_opened);self.search_opened=None
         def walk(it,ancestor=False):
             match=ancestor or q in it.data(0,USER+1);kids=[walk(it.child(i),match) for i in range(it.childCount())];show=match or any(kids);it.setHidden(not show)
-            if q and any(kids):it.setExpanded(True)
+            if reveal and q and not match and any(kids):it.setExpanded(True)
             return show
         for i in range(self.tree.topLevelItemCount()):walk(self.tree.topLevelItem(i))
     def selection(self,it,prev):self.selected=it.data(0,USER) if it else None;self.tab='original';self.render()
