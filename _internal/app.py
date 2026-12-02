@@ -20,7 +20,7 @@ def clear(l):
     while l.count():
         i=l.takeAt(0)
         if i.widget():
-            i.widget().hide();i.widget().deleteLater()
+            i.widget().hide();i.widget().setParent(None);i.widget().deleteLater()
         elif i.layout():clear(i.layout())
 
 def form_dialog(parent,title):
@@ -39,7 +39,7 @@ class Editor(QDialog):
             self.day=QLineEdit(str(r.get('day') or '') if row and r.get('date_precision',1)>=3 else '');self.day.setPlaceholderText('일 (선택)');self.day.setValidator(QIntValidator(1,31,self))
             dates=QHBoxLayout();dates.addWidget(self.year,2);dates.addWidget(self.month,1);dates.addWidget(self.day,1);f.addRow('발매일',dates)
             existing=parent.store.platform_rows(r['id']) if row and hasattr(parent,'store') else []
-            first=existing[0] if existing else r
+            first=dict(existing[0]) if existing else r
             self.platform=QLineEdit(label(first.get('platform','')));self.platform.setPlaceholderText('한글, 약칭, 영문 검색');self.model=QStringListModel([],self)
             self.alias_map={label(c):c for c in PLATFORMS};self.completer=QCompleter(self.model,self);self.completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion);self.completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive);self.platform.setCompleter(self.completer);self.completer.activated[str].connect(self.choose_platform);self.platform.textEdited.connect(self.platform_search);f.addRow('기종',self.platform)
             self.extra_platforms=QListWidget();self.extra_platforms.setMaximumHeight(90)
