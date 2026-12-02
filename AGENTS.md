@@ -83,3 +83,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.18: WUA는 `wua_read_content`/`wua_pack`, `Store.prepare_wua`/`finish_wua`로 수동 한글판 생성. 항상 원본 및 타이틀 구조 유지, 결과 전체 파일 SHA-256 검증 후 등록, 위험 경로/링크 및 변경 없는 결과 거부. WUA/3DS 공통 모델리스 작업 보호. Graphic Pack, WUD/WUX 변환, 실제 에뮬레이터 호환성은 별도 검증/요구 필요.
 
 - v0.9.19: WUA 단일 파일 표준명, ASCII 비교·가역적 Windows 경로 매핑 및 독립 upstream CI 필수. IPS/Xdelta 외 내부 파일 한글패치는 사용자 수동 작업만 허용. 분석은 읽기 전용. 권장 포맷은 안내만, 기존 파일 무단 변환 금지.
+
+- v0.9.20: WUA 0 ID 본편 폴더 및 중복 파일 노드 보존. 별도 임시명, 원래 순서와 원래 이름으로 재조립 및 해시 검증. 원본 변경 금지. 실제 중복 디렉터리/파일 유형 충돌은 거부.

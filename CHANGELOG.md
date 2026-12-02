@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.20 — 검증 중
+- WUA 분해 오류 `0000000000000000_v0/meta/iconTex.tga` 대응: code/content/meta를 갖춘 0 ID 타이틀 허용, 원래 타이틀 ID는 변경하지 않음. 같은 이름의 중복 파일 노드는 첫 파일을 원래 위치에 추출하고 이후 파일을 고유 임시 이름으로 별도 보존. 재조립 시 원래 파일명/조회 순서 복원 및 각 노드 해시 검증. 중복 디렉터리/파일 충돌과 위험 경로는 차단. 완전히 동일한 데이터 범위 참조 및 인덱스에 포함된 후미 블록 허용. 실제 사용자 WUA는 미확보.
+
 ## 0.9.19 — 2026-12-02 (배포 완료; Windows CI 83개 + 독립 교차 1개 통과)
 - Windows CI 83개 통과(84개 중 공식 교차 검증 1개는 Linux 전용), 독립 ZArchive v0.1.2 Linux 양방향 테스트 1개 통과, ZIP(1,274,849바이트) 및 SHA-256 자산 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46835877005) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.19). 합성 WUA의 특수문자·UTF-8 이름/경로 보존과 재조립, 기존 WUA 파일명 마이그레이션, 패치 읽기 전용 분석 및 권장 형식 툴팁 검증. 실제 사용자 오류 WUA·상용 WUA·Cemu 실행은 미검증.
 - WUA 경로 비교를 공식 ZArchive의 ASCII 바이트 대소문자 규칙으로 수정. UTF-8/CP1252 원본 바이트 보존 및 Windows 이름 충돌의 가역적 작업 경로 처리, 실제 중복 경로·위험 경로 차단과 구체적 오류 표시. 공식 ZArchive v0.1.2 고정 소스 교차 검증을 릴리즈 필수 조건으로 추가.

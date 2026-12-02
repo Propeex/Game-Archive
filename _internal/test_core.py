@@ -68,6 +68,48 @@ class Tests(unittest.TestCase):
         self.s.import_bundle(game,'patch',[content])
         b=self.s.bundles(game,'patch')[0]
         self.assertEqual(list(json.loads(b['manifest'])),['content/text.bin'])
+    def test_wua_zero_title_duplicate_metadata(self):
+        # Model the reported layout without using commercial game data.
+        import struct
+        root=self.base/'zero';title=root/'0000000000000000_v0'
+        for part in ('code','content','meta'):(title/part).mkdir(parents=True)
+        (title/'code'/'game.rpx').write_bytes(b'fixture rpx')
+        (title/'content'/'text.bin').write_bytes(b'original text')
+        (title/'meta'/'meta.xml').write_bytes(b'<menu/>')
+        (title/'meta'/'iconTex.tga').write_bytes(b'first icon')
+        (title/'meta'/'iconTwo.tga').write_bytes(b'second icon different')
+        # Build a valid archive, then rewrite the second file's name offset
+        # so both metadata nodes have the exact same name, with distinct bytes.
+        src=self.base/'duplicate.wua';wua_pack(root,src)
+        raw=bytearray(src.read_bytes());footer=struct.unpack('>12Q32sQII',raw[-144:])
+        name_off,name_size=footer[4:6];tree_off,tree_size=footer[6:8]
+        names=raw[name_off:name_off+name_size]
+        a=names.index(b'iconTex.tga')-1;b=names.index(b'iconTwo.tga')-1
+        found=0
+        for pos in range(tree_off,tree_off+tree_size,16):
+            flag=struct.unpack_from('>I',raw,pos)[0]
+            if flag==0x80000000|b:
+                struct.pack_into('>I',raw,pos,0x80000000|a);found+=1
+        self.assertEqual(found,1)
+        raw[-48:-16]=bytes(32);raw[-48:-16]=hashlib.sha256(raw).digest();src.write_bytes(raw)
+        initial=digest(src);dest=self.base/'unpacked'
+        original=wua_read_content(src,dest)
+        self.assertEqual(original['titles'],('0000000000000000_v0',))
+        self.assertEqual(len(original['duplicates']),1)
+        alias=next(iter(original['duplicates']))
+        self.assertEqual(original['duplicates'][alias],('iconTex.tga',1))
+        self.assertEqual((dest/title.name/'meta'/'iconTex.tga').read_bytes(),b'first icon')
+        self.assertEqual(dest.joinpath(*alias).read_bytes(),b'second icon different')
+        (dest/title.name/'content'/'text.bin').write_bytes(b'patched')
+        out=self.base/'patched.wua';result=wua_pack(dest,out,original=original)
+        self.assertEqual(result['duplicates'],original['duplicates'])
+        self.assertEqual(result['manifest'][alias],original['manifest'][alias])
+        self.assertEqual(result['manifest'][(title.name,'meta','iconTex.tga')],original['manifest'][(title.name,'meta','iconTex.tga')])
+        self.assertEqual(result['manifest'][(title.name,'content','text.bin')],hashlib.sha256(b'patched').hexdigest())
+        self.assertEqual(digest(src),initial)
+        dest.joinpath(*alias).unlink()
+        with self.assertRaisesRegex(ValueError,'임시 파일이 삭제'):wua_pack(dest,self.base/'missing.wua',original=original)
+        self.assertFalse((self.base/'missing.wua').exists())
     def test_wua_filename_and_migration(self):
         g=self.s.create('game','게임',self.series,2013,'WIIU')
         src=self.base/'arbitrary_name.wua';src.write_bytes(b'fixture')

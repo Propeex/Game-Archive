@@ -677,6 +677,9 @@ class Main(QMainWindow):
         state['dialog']=dialog;layout=QVBoxLayout(dialog)
         title=QLabel(state['name']);title.setWordWrap(True);layout.addWidget(title)
         label=QLabel('본편(00050000), 업데이트(0005000e), DLC(0005000c) 타이틀 폴더 안의 code/content/meta를 패치하세요. 업데이트가 같은 파일을 덮어쓸 수 있으므로 패치 설명을 확인하세요. 타이틀 폴더 이름은 변경하지 마세요. 메인 화면 한글패치 탭도 이용할 수 있습니다.' if fmt=='WUA' else '메인 화면의 한글패치 탭을 자유롭게 이용할 수 있습니다. 분해된 폴더에서 패치한 뒤 확인을 누르세요. ExtractedRomFS, ExtractedExeFS, DecryptedExHeader.bin을 수정할 수 있습니다.');label.setWordWrap(True);layout.addWidget(label)
+        duplicates=state['session'].get('original',{}).get('duplicates',{})
+        if fmt=='WUA' and duplicates:
+            warning=QLabel(f'중복 파일 {len(duplicates)}개는 ~wua-duplicate- 이름으로 별도 분해했습니다. 삭제하거나 이름을 변경하지 마세요. 재조립 시 원래 이름 및 순서를 유지합니다.');warning.setWordWrap(True);layout.addWidget(warning)
         field=QLineEdit(str(edit));field.setReadOnly(True);layout.addWidget(field)
         def open_folder():QDesktopServices.openUrl(QUrl.fromLocalFile(str(edit)))
         layout.addWidget(button('작업 폴더 열기',open_folder))
