@@ -68,6 +68,59 @@ class Tests(unittest.TestCase):
         self.s.import_bundle(game,'patch',[content])
         b=self.s.bundles(game,'patch')[0]
         self.assertEqual(list(json.loads(b['manifest'])),['content/text.bin'])
+    def test_wua_filename_and_migration(self):
+        g=self.s.create('game','게임',self.series,2013,'WIIU')
+        src=self.base/'arbitrary_name.wua';src.write_bytes(b'fixture')
+        self.s.import_bundle(g,'original',[src],'일본')
+        b=self.s.bundles(g,'original')[0];p=self.s.bundle_files(b)[0]
+        self.assertEqual(p.name,'게임 일본판.wua')
+        old=p.with_name('legacy.wua');p.rename(old)
+        with self.s.db:self.s.db.execute('UPDATE bundles SET manifest=? WHERE id=?',(json.dumps({old.name:digest(old)}),b['id']))
+        self.assertEqual(self.s.migrate_rom_names(),(1,[]))
+        b=self.s.bundles(g,'original')[0];self.assertEqual(self.s.bundle_files(b)[0].name,'게임 일본판.wua')
+        self.s.update(g,name='새 이름');b=self.s.bundles(g,'original')[0]
+        self.assertEqual(self.s.bundle_files(b)[0].name,'새 이름 일본판.wua')
+        self.assertEqual(self.s.status(b,True),2);self.assertEqual(src.read_bytes(),b'fixture')
+    def test_wua_ascii_case_and_utf8_roundtrip(self):
+        root=self.base/'fixture';self.make_wua_fixture(root)
+        content=root/'0005000012345678_v0'/'content'
+        (content/'straße.bin').write_bytes(b'sharp-s')
+        (content/'strasse.bin').write_bytes(b'double-s')
+        (content/'한글.bin').write_bytes(b'utf8')
+        src=self.base/'names.wua';original=wua_pack(root,src)
+        dest=self.base/'unpacked';extracted=wua_read_content(src,dest)
+        self.assertEqual(extracted['manifest'],original['manifest'])
+        self.assertIn('disk_mapping',extracted)
+        paths=extracted['disk_mapping']
+        self.assertEqual(len(set(paths.values())),len(paths))
+        p=next(p for p,h in original['manifest'].items() if h==hashlib.sha256(b'sharp-s').hexdigest())
+        dest.joinpath(*paths[p]).write_bytes(b'edited')
+        out=self.base/'edited.wua';result=wua_pack(dest,out,original=extracted)
+        self.assertEqual(result['manifest'][p],hashlib.sha256(b'edited').hexdigest())
+        self.assertEqual({k:v for k,v in result['manifest'].items() if k!=p},{k:v for k,v in original['manifest'].items() if k!=p})
+    def test_patch_analysis_read_only(self):
+        g=self.s.create('game','Wii U 게임',self.series,2013,'WIIU')
+        d=self.base/'content';d.mkdir();(d/'text.bin').write_bytes(b'translation')
+        self.s.import_bundle(g,'patch',[d]);b=self.s.bundles(g,'patch')[0];before=self.s.bundle_files(b)[0].read_bytes()
+        types,names=self.s.patch_analysis(b);self.assertTrue(any('수동 적용' in x for x in types))
+        self.assertEqual(names,['content/text.bin']);self.assertEqual(self.s.bundle_files(b)[0].read_bytes(),before)
+        pat=self.base/'fixture.ips';pat.write_bytes(b'PATCHEOF')
+        self.s.import_bundle(g,'patch',[pat]);b=self.s.bundles(g,'patch')[-1]
+        self.assertIn('IPS · 바이너리 패치 후보',self.s.patch_analysis(b)[0])
+    @unittest.skipUnless(os.environ.get('GAMEARCHIVE_TEST_ZARCHIVE'),'Official ZArchive interoperability job')
+    def test_wua_upstream_interop(self):
+        exe=os.environ['GAMEARCHIVE_TEST_ZARCHIVE']
+        root=self.base/'fixture';self.make_wua_fixture(root)
+        official=self.base/'official.wua'
+        subprocess.run([exe,str(root),str(official)],check=True,capture_output=True)
+        extracted=self.base/'unpacked';original=wua_read_content(official,extracted)
+        self.assertEqual(original['manifest'],{p.relative_to(root).parts:digest(p) for p in root.rglob('*') if p.is_file()})
+        (extracted/'0005000e12345678_v32'/'content'/'text.bin').write_bytes(b'edited')
+        rebuilt=self.base/'rebuilt.wua';result=wua_pack(extracted,rebuilt,original=original)
+        checked=self.base/'upstream-extracted'
+        subprocess.run([exe,str(rebuilt),str(checked)],check=True,capture_output=True)
+        self.assertEqual(result['manifest'],{p.relative_to(checked).parts:digest(p) for p in checked.rglob('*') if p.is_file()})
+        self.assertEqual(result['dirs'],{p.relative_to(checked).parts for p in checked.rglob('*') if p.is_dir()})
     def test_hierarchy(self):
         v=self.s.create('version','리메이크',self.game,2010,'NDS');self.s.update(v,recommended=1);self.s.update(self.game,recommended=1);self.assertFalse(self.s.get(v)['recommended']);sub=self.s.create('subseries','하위',self.series);self.s.move(self.game,sub);self.assertTrue(self.s.path(v).exists());self.assertEqual(self.s.get(self.game)['parent'],sub)
         with self.assertRaises(ValueError):self.s.move(sub,sub)

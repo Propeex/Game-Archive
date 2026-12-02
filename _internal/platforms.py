@@ -112,6 +112,25 @@ DSIWARE|DSi웨어|DSiWare|nds dsi|0'''
 PLATFORMS={}
 for line in RAW.splitlines():
     code,ko,alias,ext,keep=line.split('|'); PLATFORMS[code]={'ko':ko,'alias':alias,'ext':ext.split(),'keep':keep=='1'}
+# Preferred collection formats: recommendations, not import restrictions.
+PREFERRED_FORMATS={
+    **{c:'BIN/CUE (원본·패치용) · CHD (압축 보관)' for c in ('PS1','SS','SCD','PCECD','PCFX','NGCD','3DO','CDI','CD32')},
+    'DC':'GDI 전체 묶음 (원본·패치용) · CHD (압축 보관)',
+    'PS2':'ISO 또는 BIN/CUE (원본·패치용) · CHD (압축 보관)',
+    'PSP':'ISO (패치용) · CSO/CHD (압축 보관)',
+    'GC':'ISO (패치용) · RVZ (무손실 압축; 등록 시 ISO 변환)',
+    'WII':'ISO (패치용) · RVZ (무손실 압축; 등록 시 ISO 변환)',
+    'WIIU':'WUA (분해·재조립 지원) · WUD/WUX (원본 디스크 보존)',
+    '3DS':'CIA 또는 3DS/CCI (CIA 수동 분해 지원)',
+    'NS':'XCI (카트리지) · NSP (설치 패키지)',
+    'NS2':'XCI 또는 NSP (보관만; 호환성 미검증)',
+    'NES':'NES','SNES':'SFC/SMC (헤더 유무 확인)','N64':'Z64 (바이트 순서 확인)',
+    'GB':'GB','GBC':'GBC/GB','GBA':'GBA','NDS':'NDS','DSI':'NDS/DSI','FDS':'FDS/QD',
+    'ARCADE':'ZIP/7Z + CHD (롬셋 이름·구조 유지)'
+}
+def preferred_format(code):
+    return PREFERRED_FORMATS.get(code,'')
+
 # Collection reference metadata only; not a universal emulator requirement.
 BIOS={
     "3DO": [("panafz10.bin","51f2f43ae2f3508a14d9f56597e2d3ce"),("panafz1.bin","f47264dd47fe30f73ab3c010015c155b"),("goldstar.bin","8639fd5e549bd6238cfee79e3e749114"),("panafz1j.bin","a496cfdded3da562759be3561317b605"),("sanyotry.bin","35fa1a1ebaaeea286dc5cd15487c13ea"),("panafz10e-anvil.bin","a48e6746bd7edec0f40cff078f0bb19f")],

@@ -81,3 +81,5 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 - v0.9.17: 복수 기종 상세의 ROM 면제 체크박스를 사용자 요청으로 제거. 기존 `rom_required` 값 및 정보 수정 창 설정은 보존. 상세 화면에서 ROM 면제 상태를 변경하는 컨트롤을 다시 추가하지 않음.
 
 - v0.9.18: WUA는 `wua_read_content`/`wua_pack`, `Store.prepare_wua`/`finish_wua`로 수동 한글판 생성. 항상 원본 및 타이틀 구조 유지, 결과 전체 파일 SHA-256 검증 후 등록, 위험 경로/링크 및 변경 없는 결과 거부. WUA/3DS 공통 모델리스 작업 보호. Graphic Pack, WUD/WUX 변환, 실제 에뮬레이터 호환성은 별도 검증/요구 필요.
+
+- v0.9.19: WUA 단일 파일 표준명, ASCII 비교·가역적 Windows 경로 매핑 및 독립 upstream CI 필수. IPS/Xdelta 외 내부 파일 한글패치는 사용자 수동 작업만 허용. 분석은 읽기 전용. 권장 포맷은 안내만, 기존 파일 무단 변환 금지.

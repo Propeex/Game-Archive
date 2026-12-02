@@ -220,3 +220,9 @@
 - Wii U 한글패치 단일 파일과 code/content/meta/aoc 폴더 경로 및 이름 보존.
 
 - v0.9.18 배포 완료: df544f1eab47b4d86e52bc65c38ff01ceb6c5125. Windows CI 79개 전체 통과, ZIP(1,272,501바이트) 및 SHA-256 자산 업로드 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/46829989085) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.18). 합성 WUA의 본편/업데이트/DLC 분해, 수정·재조립, 원본 SHA-256 보존, 무수정/위험 경로/손상 거부, 한글패치 폴더명 보존 및 Qt 모델리스 창 검증. 실제 상용 WUA, 독립 ZArchive/Cemu 구동 및 네이티브 Windows 조작은 미검증.
+
+## v0.9.19
+- WUA 경로 비교를 공식 ZArchive의 ASCII 바이트 대소문자 규칙으로 수정. UTF-8/CP1252 원본 바이트 보존 및 Windows 이름 충돌의 가역적 작업 경로 처리, 실제 중복 경로·위험 경로 차단과 구체적 오류 표시. 공식 ZArchive v0.1.2 고정 소스 교차 검증을 릴리즈 필수 조건으로 추가.
+- 단일 WUA 원본/한글판은 표준 파일명으로 등록·이름 변경. 기존 등록된 단일 WUA는 SHA-256 확인 및 DB 백업 후 안전하게 이름 통일. WUD/WUX·폴더 기반 파일명 정책은 유지.
+- 한글패치 읽기 전용 분석 기능 추가. IPS/Xdelta 전체 파일 적용만 자동 실행 지원(명시적 선택 필요), 3DS 내부 파일 교체는 CIA 수동 작업으로 제한. WUA 전체 바이너리 패치는 재조립 데이터 검증 후 등록. Graphic Pack, 전용 패처는 수동.
+- 주요 기종의 권장 보관 형식을 상세 기종 제목/원본 보관함 툴팁에 표시. 기존 포맷 허용 및 GC/WII RVZ→ISO 정책 유지; 일괄 변환/삭제 없음. 작업 복구와 생성 이력은 미추가.

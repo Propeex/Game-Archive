@@ -287,23 +287,31 @@ class Store(Archive):
                 if edition['id']!=id and any(edition[k]!=v for k,v in shared.items()):
                     self.update(edition['id'],**shared)
     def rename_bundle(self,b,old,new):
+        if self.get(b['node'])['platform']=='WIIU' and b['role']=='patch':return
         if self.get(b['node'])['platform']=='3DS' and b['role']=='patch' and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.rar','.7z') for p in self.bundle_files(b)):return
         root=self.bundle_root(b); files=self.bundle_files(b); manifest=json.loads(b['manifest'])
         if len(regular_files(root))!=len(files) or not files or b['role']=='aux' or any(p.parent!=root for p in files) or self.status(b)!=2:return
-        if PLATFORMS.get(self.get(b['node'])['platform'],{}).get('keep') or any(p.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi') for p in files):return
+        standalone_wua=self.get(b['node'])['platform']=='WIIU' and b['role'] in ('original','korean') and len(files)==1 and files[0].suffix.lower()=='.wua'
+        if (PLATFORMS.get(self.get(b['node'])['platform'],{}).get('keep') and not standalone_wua) or any(p.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi') for p in files):return
         if len(files)>1 and any(p.suffix.lower() in ('.zip','.7z','.rar') for p in files):return
         updated=self.is_updated(b)
         oldbase=canonical_name(old,b['role'],b['region'],updated)
         candidates=[oldbase]
         if b['role']=='original':candidates.extend([slug(old+' '+b['region']+'판'),slug(old)])
         if b['role']=='korean':candidates.insert(0,slug(old+' 한글판'))
-        for candidate in dict.fromkeys(candidates):
-            if all(p.name.startswith(candidate) and re.fullmatch(r'(?: \(\d+\))?\.[^/\\]+',p.name[len(candidate):]) for p in files):
-                oldbase=candidate;break
-        else:return False
         newbase=canonical_name(new,b['role'],b['region'],updated)
-        mapping={p.name:newbase+p.name[len(oldbase):] for p in files if p.name.startswith(oldbase)}
-        if not mapping or len(mapping)!=len(files) or oldbase==newbase:return
+        if standalone_wua:
+            target=newbase+'.wua'
+            if files[0].name==target:return
+            if digest(files[0])!=manifest[files[0].name]:raise ValueError('등록 후 WUA 파일 내용이 변경되었습니다.')
+            mapping={files[0].name:target}
+        else:
+            for candidate in dict.fromkeys(candidates):
+                if all(p.name.startswith(candidate) and re.fullmatch(r'(?: \(\d+\))?\.[^/\\]+',p.name[len(candidate):]) for p in files):
+                    oldbase=candidate;break
+            else:return False
+            mapping={p.name:newbase+p.name[len(oldbase):] for p in files if p.name.startswith(oldbase)}
+            if not mapping or len(mapping)!=len(files) or oldbase==newbase:return
         if len({n.casefold() for n in mapping.values()})!=len(mapping) or any((root/n).exists() and n not in mapping for n in mapping.values()):raise ValueError('이름 변경 대상 파일 충돌')
         # Stage a replacement directory and preserve the previous directory until DB commit.
         stage=root.with_name(root.name+'.renaming'); prev=root.with_name(root.name+'.previous')
@@ -405,7 +413,8 @@ class Store(Archive):
                 row=self.get(b['node']);old=slug(row['name']+' 한글판') if role=='korean' else slug(row['name'])
                 new=canonical_name(row['name'],role,b['region'])
                 files=self.bundle_files(b)
-                if old==new or not any(p.name.startswith(old) and re.fullmatch(r'(?: \(\d+\))?\.[^/\\]+',p.name[len(old):]) for p in files):continue
+                wua=row['platform']=='WIIU' and len(files)==1 and files[0].parent==self.bundle_root(b) and files[0].suffix.lower()=='.wua' and files[0].name!=new+'.wua'
+                if not wua and (old==new or not any(p.name.startswith(old) and re.fullmatch(r'(?: \(\d+\))?\.[^/\\]+',p.name[len(old):]) for p in files)):continue
                 try:
                     if not backed:self.backup();backed=True
                     if self.rename_bundle(b,row['name'],row['name']):changed+=1
@@ -480,6 +489,30 @@ class Store(Archive):
         with self.db:
             if enabled:self.db.execute('INSERT OR IGNORE INTO archive_only VALUES(?)',(b['id'],))
             else:self.db.execute('DELETE FROM archive_only WHERE bundle=?',(b['id'],))
+    def patch_analysis(self,b):
+        # Read-only identification. Never execute a patcher or extract an archive.
+        paths=self.bundle_files(b);names=[];types=set()
+        for path in paths:
+            rel=path.relative_to(self.bundle_root(b)).as_posix();names.append(rel)
+            suffix=path.suffix.lower()
+            if suffix in ('.ips','.xdelta','.xdelta3','.vcdiff'):
+                with path.open('rb') as f:head=f.read(5)
+                types.add('IPS · 바이너리 패치 후보' if suffix=='.ips' and head==b'PATCH' else 'Xdelta · 바이너리 패치 후보' if suffix!='.ips' and head[:3]==b'\xd6\xc3\xc4' else '패치 헤더 불일치 · 수동 확인')
+            elif suffix=='.zip':
+                try:
+                    with zipfile.ZipFile(path) as z:
+                        if len(z.infolist())>10000:types.add('ZIP · 파일 수가 많아 수동 확인')
+                        else:names.extend(x.filename for x in z.infolist() if not x.is_dir())
+                except (OSError,zipfile.BadZipFile):types.add('손상되었거나 읽을 수 없는 ZIP')
+            elif suffix in ('.7z','.rar'):types.add('압축 파일 · 수동 확인')
+            elif suffix in ('.exe','.bat','.cmd','.ps1','.py','.sh'):types.add('전용 패처 · 수동 실행')
+        for name in names:
+            parts=name.replace('\\','/').casefold().split('/')
+            if 'rules.txt' in parts or 'graphicpacks' in parts or 'graphicpack' in parts:types.add('Graphic Pack 후보 · 별도 보관/수동 적용')
+            if any(x in parts for x in ('romfs','exefs','extractedromfs','extractedexefs')):types.add('3DS 내부 파일 교체 후보 · 수동 적용')
+            if any(x in parts for x in ('code','content','meta','aoc')):types.add('Wii U 내부 파일 교체 후보 · 수동 적용')
+            if parts[-1].endswith(('.ips','.xdelta','.xdelta3','.vcdiff')) and name not in [p.relative_to(self.bundle_root(b)).as_posix() for p in paths]:types.add('압축 내부 바이너리 패치 후보 · 수동 확인')
+        return sorted(types) or ['알 수 없는 패치 형식 · 수동 확인'],names[:100]
     def active_patches(self,id):
         return [b for b in self.bundles(id,'patch') if not self.is_archive_only(b) and self.status(b)==2]
     def state(self,id):
@@ -534,7 +567,7 @@ class Store(Archive):
         bid=uuid.uuid4().hex; root=self.role_path(id,role)/bid; root.mkdir(parents=True,exist_ok=False)
         base=canonical_name(row['name'],role,region,applied_update is not None)
         # Single files rename except fixed-name systems. Complex sets preserve exact names/paths to avoid broken references.
-        mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and not (code=='WIIU' and role=='patch') and not (code=='3DS' and role=='patch' and src.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.7z','.rar')) and (role=='patch' or not pinfo.get('keep')) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
+        mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and not (code=='WIIU' and role=='patch') and not (code=='3DS' and role=='patch' and src.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff','.zip','.7z','.rar')) and (role=='patch' or not pinfo.get('keep') or (code=='WIIU' and role in ('original','korean') and src.suffix.lower()=='.wua' and len(k.parts)==1)) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
         # Flat CUE/M3U/CCD groups can be renamed safely when all internal references are rewritten.
         simple=not pinfo.get('keep') and role in ('original','korean') and len(plan)>1 and all(len(k.parts)==1 for k in plan) and not any(k.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi','.zip','.7z','.rar') for k in plan)
         if simple:
@@ -759,10 +792,40 @@ def wua_safe_name(name):
         re.search(r'[<>:"/\\|?*\x00-\x1f]',name) or
         re.fullmatch(r'(?i)(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])',name.split('.')[0].rstrip(' '))):
         raise ValueError('WUA에 안전하지 않은 파일 이름이 있습니다: '+repr(name))
-    try:raw=name.encode('cp1252')
+    try:raw=name.encode('cp1252',errors='surrogateescape')
     except UnicodeError:raise ValueError('WUA 형식에서 지원하지 않는 파일 이름: '+repr(name))
     if len(raw)>255:raise ValueError('WUA 파일 이름이 너무 깁니다.')
     return raw
+
+def wua_path_key(parts):
+    # ZArchive comparison folds ASCII bytes only, not Unicode casefold (ß != ss).
+    return tuple(wua_safe_name(part).lower() for part in parts)
+
+def wua_disk_mapping(dirs,files):
+    # Windows cannot represent every byte name or every case-distinct sibling.
+    # Keep an in-memory reversible mapping; never overwrite an existing sibling.
+    mapping={():()};used={};reserved={};display={}
+    for parts in [*dirs,*files]:
+        raw=wua_safe_name(parts[-1])
+        try:name=raw.decode('utf-8') if any(b>=128 for b in raw) else parts[-1]
+        except UnicodeError:name=raw.decode('cp1252',errors='surrogateescape')
+        if any(0xdc80<=ord(ch)<=0xdcff for ch in name):name=None
+        if name is not None:
+            try:wua_safe_name(name)
+            except ValueError:
+                # Unicode UTF-8 names may not be encodable in CP1252; raw bytes already validated.
+                if re.search(r'[<>:"/\\|?*\x00-\x1f]',name) or name[-1] in ' .':name=None
+        display[parts]=name
+        if name is not None:reserved.setdefault(parts[:-1],set()).add(name.upper())
+    for parts in sorted(display,key=lambda x:(len(x),wua_path_key(x),x)):
+        parent=parts[:-1];name=display[parts];siblings=used.setdefault(parent,set())
+        if name is None or name.upper() in siblings:
+            base='~wua-'+hashlib.sha256(wua_safe_name(parts[-1])).hexdigest()[:16]
+            name=base;n=0
+            while name.upper() in siblings or name.upper() in reserved.get(parent,set()):
+                n+=1;name=base+'-'+str(n)
+        siblings.add(name.upper());mapping[parts]=mapping[parent]+(name,)
+    return mapping
 
 def wua_title_layout(dirs,files):
     roots={p[0] for p in dirs if len(p)==1}
@@ -783,17 +846,25 @@ def wua_reparse(path):
     st=path.lstat()
     return path.is_symlink() or bool(getattr(st,'st_file_attributes',0)&0x400)
 
-def wua_folder_plan(root):
+def wua_folder_plan(root,original=None):
     import stat
     root=Path(root)
     if not root.is_dir() or wua_reparse(root):raise ValueError('올바른 WUA 작업 폴더가 아닙니다.')
     dirs=set();files={};seen=set();total=0
+    reverse={disk:archive for archive,disk in (original or {}).get('disk_mapping',{}).items()}
+    resolved={():()}
     for folder,subdirs,names in os.walk(root,followlinks=False):
         parent=Path(folder)
         for name in sorted([*subdirs,*names]):
-            wua_safe_name(name);p=parent/name;parts=p.relative_to(root).parts
-            key=tuple(x.casefold() for x in parts)
-            if len(parts)>64 or key in seen or wua_reparse(p):raise ValueError('WUA 작업 폴더에 중복 경로 또는 링크가 있습니다.')
+            p=parent/name;disk_parts=p.relative_to(root).parts
+            if disk_parts in reverse:parts=reverse[disk_parts]
+            else:
+                try:raw=name.encode('cp1252')
+                except UnicodeError:raw=name.encode('utf-8')
+                parts=resolved[disk_parts[:-1]]+(raw.decode('cp1252',errors='surrogateescape'),)
+            resolved[disk_parts]=parts
+            key=wua_path_key(parts)
+            if len(parts)>256 or key in seen or wua_reparse(p):raise ValueError('WUA 작업 폴더에 중복 경로 또는 링크가 있습니다: '+str(p))
             seen.add(key)
             if len(seen)>1000000:raise ValueError('WUA 파일 수 제한 초과')
             st=p.lstat()
@@ -850,8 +921,7 @@ def wua_index(f,progress=None):
             if i>=len(name_data):raise ValueError('잘린 WUA 이름')
             n=(n&127)|(name_data[i]<<7);i+=1
         if not n or i+n>len(name_data):raise ValueError('잘못된 WUA 이름 길이')
-        try:name=name_data[i:i+n].decode('cp1252')
-        except UnicodeError:raise ValueError('지원하지 않는 WUA 파일 이름 인코딩')
+        name=name_data[i:i+n].decode('cp1252',errors='surrogateescape')
         wua_safe_name(name);return name
     root=entry(0)
     if root[0]!=0x7fffffff:raise ValueError('잘못된 WUA 루트')
@@ -863,8 +933,9 @@ def wua_index(f,progress=None):
         for child in range(start,start+n):
             if child in seen:raise ValueError('WUA 순환 또는 중복 노드')
             seen.add(child);flag,lo,sz,hi=entry(child)
-            name=get_name(flag&0x7fffffff);path=parent+(name,);key=tuple(p.casefold() for p in path)
-            if key in paths or len(path)>64:raise ValueError('중복 또는 너무 깊은 WUA 경로')
+            name=get_name(flag&0x7fffffff);path=parent+(name,);key=wua_path_key(path)
+            if key in paths:raise ValueError('WUA 실제 중복 경로: '+repr('/'.join(path)))
+            if len(path)>256:raise ValueError('WUA 경로 깊이 제한 초과: '+repr('/'.join(path)))
             paths.add(key)
             if flag&0x80000000:
                 offset=lo|((hi&65535)<<32);length=sz|((hi>>16)<<32)
@@ -898,6 +969,7 @@ def wua_read_content(source,destination=None,progress=None):
     zstd=wua_zstd();dest=Path(destination) if destination is not None else None
     with source.open('rb') as f:
         dirs,files,blocks,total,titles=wua_index(f,progress)
+        mapping=wua_disk_mapping(dirs,files) if dest is not None else {}
         if dest is not None:
             if os.path.lexists(dest):raise ValueError('WUA 작업 폴더가 이미 존재합니다.')
             if shutil.disk_usage(dest.parent).free<total:raise ValueError('WUA 분해에 필요한 저장 공간이 부족합니다.')
@@ -906,11 +978,11 @@ def wua_read_content(source,destination=None,progress=None):
         stage='WUA 분해 중' if dest is not None else 'WUA 재조립 데이터 검증'
         try:
             if dest is not None:
-                for parts in sorted(dirs,key=lambda p:(len(p),p)):dest.joinpath(*parts).mkdir()
+                for parts in sorted(dirs,key=lambda p:(len(p),p)):dest.joinpath(*mapping[parts]).mkdir()
             report_progress(progress,stage,0,total)
             for parts,(offset,length) in sorted(files.items(),key=lambda kv:kv[1][0]):
                 h=hashlib.sha256()
-                with (dest.joinpath(*parts).open('xb') if dest is not None else no_dolphin()) as out:
+                with (dest.joinpath(*mapping[parts]).open('xb') if dest is not None else no_dolphin()) as out:
                     left=length
                     while left:
                         index,inside_block=divmod(offset,WUA_BLOCK)
@@ -933,14 +1005,16 @@ def wua_read_content(source,destination=None,progress=None):
         except Exception:
             if dest is not None:shutil.rmtree(dest,ignore_errors=True)
             raise
-    return {'titles':titles,'dirs':dirs,'manifest':manifest}
+    result={'titles':titles,'dirs':dirs,'manifest':manifest}
+    if dest is not None and any(k!=v for k,v in mapping.items()):result['disk_mapping']=mapping
+    return result
 
 def wua_pack(root,out,progress=None,original=None):
     import struct
     from collections import deque
     root=Path(root);out=Path(out)
     if out.suffix.lower()!='.wua' or os.path.lexists(out) or inside(out,root):raise ValueError('잘못된 WUA 결과 경로')
-    dirs,files,total,titles=wua_folder_plan(root)
+    dirs,files,total,titles=wua_folder_plan(root,original)
     if original is not None and titles!=original['titles']:raise ValueError('본편/업데이트/DLC 타이틀 폴더가 변경되었습니다.')
     if shutil.disk_usage(out.parent).free<total+min(64*1024**2,total+WUA_BLOCK):
         raise ValueError('WUA 재조립에 필요한 저장 공간이 부족합니다.')

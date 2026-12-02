@@ -5,7 +5,7 @@ from PySide6.QtGui import QDrag,QColor,QIcon,QIntValidator,QDesktopServices
 from PySide6.QtWidgets import *
 from core import *
 import updater
-from platforms import PLATFORMS,BIOS,BIOS_ZIP,OPTIONAL,label,search,SOURCES,bios_supported,canonical_platform,sort_platforms
+from platforms import PLATFORMS,BIOS,BIOS_ZIP,OPTIONAL,label,search,SOURCES,bios_supported,canonical_platform,sort_platforms,preferred_format
 ROOT=Path(sys.executable).parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent.parent
 USER=int(Qt.ItemDataRole.UserRole)
 COPY=Qt.DropAction.CopyAction
@@ -394,6 +394,8 @@ class Main(QMainWindow):
         for memo in self.store.auxiliary_memos(id):
             note=QLabel(memo);note.setWordWrap(True);body.addWidget(note)
         if code=='PC':body.addWidget(QLabel('PC 게임은 정보 등록만 지원합니다.'));return
+        recommended_format=preferred_format(code)
+        if recommended_format:heading.setToolTip('권장 보관 형식: '+recommended_format)
         roles=self.store.roles(id)+(['bios'] if bios_supported(code) else []);tabs=QTabWidget();tabs.setProperty('slotId',id);body.addWidget(tabs,1)
         controls=QWidget();ctl=QHBoxLayout(controls);ctl.setContentsMargins(0,0,0,0);ctl.setSpacing(3)
         add=button('＋',lambda:self.add_tab(id));add.setToolTip('탭 추가');ctl.addWidget(add)
@@ -413,11 +415,13 @@ class Main(QMainWindow):
                     remove=button('',lambda checked=False,p=path:self.act(lambda:self.store.trash_bios(code,p)));remove.setIcon(QIcon(str(Path(__file__).with_name('trash.svg'))));remove.setToolTip('휴지통으로 이동');line.addWidget(remove);pl.addLayout(line)
                 pl.addStretch();continue
             bundles=self.store.bundles(id,role);page=DropArea(lambda paths,role=role:self.import_files(id,role,paths),empty=not bundles);pl=page.layout_;pl.setAlignment(Qt.AlignmentFlag.AlignTop);tabs.addTab(page,ROLES[role]);
+            if role=='original' and recommended_format:page.setToolTip('권장 보관 형식: '+recommended_format)
             for b in bundles:
                 box=QFrame();box.setObjectName('filecard');line=QHBoxLayout(box);files=self.store.bundle_files(b);root=self.store.bundle_root(b);manifest=json.loads(b['manifest']);name=next(iter(manifest),r['name']) if len(manifest)==1 else canonical_name(r['name'],role,b['region']);name+=f'  ·  {len(files)}개 파일' if len(manifest)>1 else '';meta=' · '.join(x for x in (b['memo'],'보관용' if role=='patch' and self.store.is_archive_only(b) else '') if x);text='⠿  '+name+ ('\n'+meta if meta else '');line.addWidget(DragText(text,[root] if any(p.parent!=root for p in files) else files),1)
                 if role in ('original','aux','update','korean_update','dlc'):
                     edit=button('✎',lambda checked=False,b=b:self.memo(b));edit.setToolTip('버전/파일 메모 수정');line.addWidget(edit)
                 if role=='patch':
+                    analyze=button('분석',lambda checked=False,b=b:self.analyze_patch(b));analyze.setToolTip('파일 구조 및 패치 형식 확인 (읽기 전용)');line.addWidget(analyze)
                     archive=button('▣',lambda checked=False,b=b:self.act(lambda:self.store.set_archive_only(b,not self.store.is_archive_only(b))))
                     archive.setCheckable(True);archive.setChecked(self.store.is_archive_only(b));archive.setToolTip('보관용 해제 (자동 적용 대상)' if archive.isChecked() else '보관용 설정 (한글판 자동 생성 제외)');archive.setObjectName('archiveOnly');line.addWidget(archive)
                 if role=='dlc' and files:
@@ -589,65 +593,34 @@ class Main(QMainWindow):
         except Exception as e:return self.error(e)
         self.set_slot_tab(id,'dlc');self.run(lambda s:s.decrypt_dlc(id,b['id'],keys),'DLC 복호화 및 검증 중…')
     def patch_3ds(self,id):
-        sources=[p for b in self.store.patch_sources(id) for p in self.store.bundle_files(b) if p.suffix.lower() in CTR_SOURCE_SUFFIXES]
-        bundles=[b for b in self.store.active_patches(id) if self.store.status(b)==2 and any(p.suffix.lower() not in ('.ips','.xdelta','.xdelta3','.vcdiff') for p in self.store.bundle_files(b))]
-        if not sources:return self.error('3DS 원본 파일이 필요합니다.')
-        if not bundles and not any(p.suffix.lower()=='.cia' for p in sources):return self.error('자동 적용 가능한 패치가 필요합니다.')
-        d,f=form_dialog(self,'3DS 한글판 생성');d.resize(700,480);a=QComboBox();b=QComboBox();fmt=QComboBox()
+        sources=[p for b in self.store.patch_sources(id) for p in self.store.bundle_files(b) if p.suffix.lower()=='.cia']
+        if not sources:return self.error('내부 파일 교체는 CIA 수동 분해만 지원합니다. IPS/Xdelta는 전체 ROM 패치 방식을 이용하세요.')
+        d,f=form_dialog(self,'3DS 수동 한글판 생성');a=QComboBox()
         for p in sources:a.addItem(p.name,str(p))
-        for bundle in bundles:
-            paths=self.store.bundle_files(bundle);b.addItem(paths[0].name if len(paths)==1 else f'{len(paths)}개 파일 · {paths[0].name}',bundle['id'])
-        f.addRow('원본',a);f.addRow('패치 묶음',b);f.addRow('결과 형식',fmt)
-        note=QLabel('RomFS/ExeFS 파일을 병합해 재구성합니다. 원본은 유지됩니다. 수정된 CIA는 정식 서명된 설치 파일이 아니며 실기 호환성은 보장하지 않습니다.');note.setWordWrap(True);f.addRow(note)
-        source_fields={};result_fields={}
-        for key in HASH_LENGTHS:
-            field=QLineEdit();field.setReadOnly(True);source_fields[key]=field;f.addRow('원본 '+key.upper(),field)
-        def refresh():
-            p=Path(a.currentData());fmt.clear()
-            if p.suffix.lower() in ('.3ds','.cci'):fmt.addItems(['3ds','cia'])
-            elif p.suffix.lower()=='.cia':fmt.addItems(['cia','cxi'])
-            else:fmt.addItems(['cxi','cia'])
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
-                hashes=file_hashes(p)
-                for key,field in source_fields.items():field.setText(hashes[key])
-            except Exception as e:self.error(e)
-            finally:QApplication.restoreOverrideCursor()
-        a.currentIndexChanged.connect(refresh);refresh()
+        f.addRow('원본 CIA',a)
+        note=QLabel('RomFS/ExeFS 교체는 직접 진행합니다. 등록된 패치 파일은 자동 병합하지 않습니다.');note.setWordWrap(True);f.addRow(note)
+        fields={}
         for key,length in HASH_LENGTHS.items():
-            field=QLineEdit();field.setPlaceholderText(f'선택 · {length}자리 16진수');result_fields[key]=field;f.addRow('결과 '+key.upper(),field)
-        manual={'selected':False}
-        bb=d.findChild(QDialogButtonBox);split=bb.addButton('CIA 분해',QDialogButtonBox.ButtonRole.ActionRole)
-        def options():
-            split.setEnabled(Path(a.currentData()).suffix.lower()=='.cia')
-            bb.button(QDialogButtonBox.StandardButton.Ok).setEnabled(bool(bundles))
-        def choose_manual():
-            manual['selected']=True;d.accept()
-        split.clicked.connect(choose_manual);a.currentIndexChanged.connect(options);options()
+            field=QLineEdit();field.setPlaceholderText(f'선택 · {length}자리 16진수');fields[key]=field;f.addRow('결과 '+key.upper(),field)
         if d.exec()!=QDialog.DialogCode.Accepted:return
-        src=Path(a.currentData());bid=b.currentData();kind=fmt.currentText()
-        if manual['selected']:
-            try:expected=expected_hashes({key:field.text() for key,field in result_fields.items()})
-            except ValueError as e:return self.error(e)
-            return self.manual_cia(id,src,expected)
-        try:
-            expected=expected_hashes({key:field.text() for key,field in result_fields.items()})
-            keys=self.ctr_key_dialog(src,ctr_base_mode(src),'본편')
-            if keys is None:return
+        try:expected=expected_hashes({key:field.text() for key,field in fields.items()})
         except ValueError as e:return self.error(e)
-        def task(s):
-            bundle=next((x for x in s.active_patches(id) if x['id']==bid),None)
-            if bundle is None or s.status(bundle)!=2:raise ValueError('패치 묶음이 변경되었거나 누락되었습니다.')
-            with tempfile.TemporaryDirectory(prefix='GameArchiveOutput-') as t:
-                out=Path(t)/('output.'+kind)
-                with ctr_prepared_base(src,keys,Path(t),getattr(s,'progress',None),kind=='cia') as prepared:
-                    ctr_rebuild(prepared,s.bundle_files(bundle),s.bundle_root(bundle),out,expected,kind)
-                s.import_bundle(id,'korean',[out])
-        self.set_slot_tab(id,'korean');self.run(task)
+        self.manual_cia(id,Path(a.currentData()),expected)
+    def analyze_patch(self,b):
+        try:types,names=self.store.patch_analysis(b)
+        except Exception as e:return self.error(e)
+        d=QDialog(self);d.setWindowTitle('한글패치 분석');d.resize(580,420);layout=QVBoxLayout(d)
+        note=QLabel('\n'.join(types)+'\n대상 버전과 실제 적용 가능 여부는 패치 설명을 확인하세요. 파일은 변경하지 않습니다.');note.setWordWrap(True);layout.addWidget(note)
+        files=QPlainTextEdit();files.setReadOnly(True);files.setPlainText('\n'.join(names));layout.addWidget(files)
+        layout.addWidget(button('닫기',d.accept));d.exec()
     def patch_wua(self,id):
         if self.manual_session:return self.show_manual_cia()
         sources=self.store.wua_sources(id)
         if not sources:return self.error('원본 보관함에 WUA 파일을 등록하세요.')
+        if any(p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff') for b in self.store.active_patches(id) for p in self.store.bundle_files(b)):
+            mode=pick(self,'Wii U 한글판 생성','패치 방식 선택',['WUA 분해 / 수동 적용','IPS/Xdelta (전체 WUA)'])
+            if not mode:return
+            if mode.startswith('IPS'):return self.patch(id,wua_binary=True)
         d,f=form_dialog(self,'Wii U 한글판 생성');d.resize(590,240)
         combo=QComboBox()
         for b in sources:combo.addItem(self.store.bundle_files(b)[0].name,b['id'])
@@ -737,9 +710,9 @@ class Main(QMainWindow):
         state['panel']=panel;self.statusBar().addPermanentWidget(panel)
         self.set_slot_tab(state['id'],'patch' if 'patch' in self.store.roles(state['id']) else 'original');self.refresh(state['id'])
         dialog.show();open_folder()
-    def patch(self,id):
+    def patch(self,id,wua_binary=False):
         if self.manual_session:return self.show_manual_cia()
-        if self.store.get(id)['platform']=='WIIU':return self.patch_wua(id)
+        if self.store.get(id)['platform']=='WIIU' and not wua_binary:return self.patch_wua(id)
         if self.store.get(id)['platform']=='3DS':
             if any(p.suffix.lower()=='.cia' for b in self.store.patch_sources(id) for p in self.store.bundle_files(b)):
                 files=[p for bundle in self.store.active_patches(id) for p in self.store.bundle_files(bundle)]
@@ -755,7 +728,7 @@ class Main(QMainWindow):
                 if not mode:return
                 if mode.startswith('내부'):return self.patch_3ds(id)
             elif overlay:return self.patch_3ds(id)
-        sources=[p for b in self.store.patch_sources(id) for p in self.store.bundle_files(b) if p.suffix.lower() not in ('.cue','.m3u','.m3u8','.gdi','.ccd','.sub','.zip','.7z','.rar')];patches=[p for b in self.store.active_patches(id) for p in self.store.bundle_files(b) if p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff')]
+        sources=[p for b in (self.store.wua_sources(id) if wua_binary else self.store.patch_sources(id)) for p in self.store.bundle_files(b) if p.suffix.lower() not in ('.cue','.m3u','.m3u8','.gdi','.ccd','.sub','.zip','.7z','.rar')];patches=[p for b in self.store.active_patches(id) for p in self.store.bundle_files(b) if p.suffix.lower() in ('.ips','.xdelta','.xdelta3','.vcdiff')]
         if not sources or not patches:return self.error('단일 파일 원본 및 IPS/Xdelta 패치가 필요합니다. 다중 파일 게임 패치는 지원하지 않습니다.')
         d,f=form_dialog(self,'한글판 생성');a=QComboBox();b=QComboBox()
         for p in sources:a.addItem(p.name,str(p))
@@ -778,7 +751,9 @@ class Main(QMainWindow):
         except ValueError as e:return self.error(e)
         def task(s):
             with tempfile.TemporaryDirectory() as t:
-                out=Path(t)/('output'+src.suffix);patch_file(src,pat,out,expected);s.import_bundle(id,'korean',[out])
+                out=Path(t)/('output'+src.suffix);patch_file(src,pat,out,expected)
+                if wua_binary:wua_read_content(out,None,getattr(s,'progress',None))
+                s.import_bundle(id,'korean',[out])
         self.set_slot_tab(id,'korean');self.run(task)
     def run(self,fn,message='파일 처리 중…',on_done=None):
         if self.job:return

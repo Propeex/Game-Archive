@@ -496,3 +496,5 @@ CIA CFA normalization: https://github.com/3DSGuy/Project_CTR/blob/makerom-v0.19.
 CIA version and sparse index handling: Project_CTR makerom-v0.19.0 makerom/src/cia.c, user_settings.c, tik.c, tik.h, tmd.c.
 
 WUA/ZArchive v1 형식 참고: https://github.com/Exzap/ZArchive/tree/v0.1.2 (MIT No Attribution), include/zarchive/zarchivecommon.h, src/zarchivereader.cpp, src/zarchivewriter.cpp, README.md. Zstandard 압축: https://docs.python.org/3/library/compression.zstd.html 및 https://pypi.org/project/backports.zstd/. 자체 Python 호환 읽기/쓰기 구현; 외부 ZArchive 실행 파일 배포 없음.
+
+권장 보관 형식: https://dolphin-emu.org/docs/faq/ (RVZ 무손실, WBFS/CISO 정보 손실), https://cemu.info/faq.html (WUA), https://docs.libretro.com/guides/disc-images/ (BIN/CUE, CHD, M3U), https://pcsx2.net/blog/2024/pcsx2-2-release/ (ISO/CHD), https://www.ppsspp.org/docs/getting-started/dumping-games/ (ISO/CSO/CHD). 공식 ZArchive 소스 교차 검증: d2c717730092c7bf8cbb033b12fd4001b7c4d932.

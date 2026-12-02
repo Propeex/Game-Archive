@@ -10,7 +10,35 @@ concurrency:
   group: windows-release
   cancel-in-progress: false
 jobs:
+  zarchive-interop:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Exzap/ZArchive
+          ref: d2c717730092c7bf8cbb033b12fd4001b7c4d932
+          path: upstream-zarchive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build independent upstream ZArchive
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libzstd-dev
+          cmake -S upstream-zarchive -B upstream-zarchive/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build upstream-zarchive/build --parallel 2
+          python -m pip install backports.zstd
+      - name: Cross-test official ZArchive and Game Archive
+        working-directory: _internal
+        run: |
+          export GAMEARCHIVE_TEST_ZARCHIVE="$GITHUB_WORKSPACE/upstream-zarchive/build/zarchive"
+          python -m unittest -v test_core.Tests.test_wua_upstream_interop
   release:
+    needs: zarchive-interop
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

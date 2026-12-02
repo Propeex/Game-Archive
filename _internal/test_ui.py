@@ -248,6 +248,13 @@ class UITests(unittest.TestCase):
         self.assertIsNone(section.parent())
         self.assertEqual(len(container.findChildren(QTabWidget)),0)
         self.app.processEvents()
+    def test_patch_analysis_button_and_format_hint(self):
+        from pathlib import Path
+        series=self.s.create('series','Wii U');g=self.s.create('game','게임',series,2013,'WIIU')
+        d=Path(self.t.name)/'content';d.mkdir();(d/'file.bin').write_bytes(b'test')
+        self.s.import_bundle(g,'patch',[d]);self.w.refresh(g)
+        self.assertTrue(any(b.text()=='분석' for b in self.w.findChildren(QPushButton)))
+        self.assertIn('WUA',self.w.findChild(QLabel,'platformHeading').toolTip())
     def test_wua_manual_ui(self):
         from pathlib import Path
         from unittest.mock import patch
