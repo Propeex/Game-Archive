@@ -68,6 +68,29 @@ class Tests(unittest.TestCase):
         self.s.import_bundle(game,'patch',[content])
         b=self.s.bundles(game,'patch')[0]
         self.assertEqual(list(json.loads(b['manifest'])),['content/text.bin'])
+    def test_wua_patch_archive_names_and_migration(self):
+        g=self.s.create('game','바람의 지휘봉 HD',self.series,2013,'WIIU')
+        source=self.base/'WindWakerHD_Kor.zip'
+        with zipfile.ZipFile(source,'w') as z:z.writestr('content/translation.bin',b'patch')
+        bid=self.s.import_bundle(g,'patch',[source])
+        b=self.s.bundles(g,'patch')[0];p=self.s.bundle_files(b)[0]
+        self.assertEqual(p.name,'바람의 지휘봉 HD 한글패치.zip')
+        self.assertEqual(digest(p),digest(source))
+        old=p.with_name(source.name);p.rename(old)
+        with self.s.db:self.s.db.execute('UPDATE bundles SET manifest=? WHERE id=?',(json.dumps({old.name:digest(source)}),bid))
+        self.s.set_archive_only(self.s.bundles(g,'patch')[0],True)
+        self.assertEqual(self.s.migrate_rom_names(),(1,[]))
+        b=self.s.bundles(g,'patch')[0]
+        self.assertEqual(b['id'],bid);self.assertTrue(self.s.is_archive_only(b))
+        self.assertEqual(self.s.bundle_files(b)[0].name,p.name)
+        self.assertEqual(self.s.migrate_rom_names(),(0,[]))
+        loose=self.base/'text.bin';loose.write_bytes(b'loose')
+        self.s.import_bundle(g,'patch',[loose])
+        self.s.update(g,name='새 게임명')
+        rows=self.s.bundles(g,'patch')
+        self.assertEqual(self.s.bundle_files(rows[0])[0].name,'새 게임명 한글패치.zip')
+        self.assertEqual(self.s.bundle_files(rows[1])[0].name,'text.bin')
+        self.assertEqual(digest(source),digest(self.s.bundle_files(rows[0])[0]))
     def test_wua_zero_title_duplicate_metadata(self):
         # Model the reported layout without using commercial game data.
         import struct
@@ -297,6 +320,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(self.s.bundles(g,'original')),4)
         self.assertEqual(digest(src),digest(self.s.bundle_files(self.s.bundles(g,'original')[0])[0]))
         self.s.update(g,name='새 이름');b=next(b for b in self.s.bundles(g,'original') if b['id']==combined['id'])
+        self.assertEqual(self.s.bundle_files(self.s.bundles(g,'update')[0])[0].name,'새 이름 업데이트.wua')
+        self.assertEqual(self.s.bundle_files(self.s.bundles(g,'dlc')[0])[0].name,'새 이름 DLC.wua')
         self.assertEqual(self.s.bundle_files(b)[0].name,'새 이름 일본판 업데이트, DLC 적용.wua')
         work=self.base/'manual';work.mkdir();session=self.s.prepare_wua(g,b['id'],work)
         (session['edit']/ut/'content'/'data.bin').write_bytes(b'Korean patch')

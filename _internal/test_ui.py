@@ -46,6 +46,16 @@ class UITests(unittest.TestCase):
         self.assertTrue(any(b.text()=='업데이트 / DLC 적용판 생성' for b in self.w.findChildren(QPushButton)))
         self.assertTrue(any(b.text()=='한글판 생성' for b in self.w.findChildren(QPushButton)))
         self.assertFalse(any(b.text()=='복호화' for b in self.w.findChildren(QPushButton)))
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QDialog,QComboBox
+        from PySide6.QtCore import Qt
+        def inspect(dialog):
+            combos=dialog.findChildren(QComboBox)
+            self.assertEqual(combos[1].itemText(1),'게임 업데이트.wua · v32')
+            self.assertEqual(combos[1].itemData(1,Qt.ItemDataRole.ToolTipRole),'0005000e12345678_v32')
+            self.assertEqual(combos[1].itemData(1),self.s.bundles(g,'update')[0]['id'])
+            return QDialog.DialogCode.Rejected
+        with patch.object(QDialog,'exec',inspect):self.w.apply_wua_addons(g)
     def test_wua_folder_drop_routes_to_conversion(self):
         from pathlib import Path
         from unittest.mock import patch

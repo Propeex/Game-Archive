@@ -546,7 +546,13 @@ class Main(QMainWindow):
         for combo,rows in ((update,updates),(dlc,dlcs)):
             combo.addItem('적용 안 함',None)
             for b in rows:
-                combo.addItem(' · '.join(self.store.wua_titles(b))+' · '+(b['memo'] or ROLES[b['role']]),b['id'])
+                titles=self.store.wua_titles(b);names=list(json.loads(b['manifest']))
+                flat=len(names)==1 and len(Path(names[0]).parts)==1 and Path(names[0]).suffix.lower()=='.wua'
+                name=names[0] if flat else canonical_name(self.store.get(id)['name'],b['role'])
+                versions=list(dict.fromkeys(t.rsplit('_',1)[-1] for t in titles))
+                label=' · '.join(x for x in (name,', '.join(versions),b['memo']) if x)
+                combo.addItem(label,b['id'])
+                combo.setItemData(combo.count()-1,'\n'.join(titles),Qt.ItemDataRole.ToolTipRole)
             combo.setEnabled(bool(rows))
             if rows:combo.setCurrentIndex(1)
         f.addRow('원본 WUA',base);f.addRow('업데이트',update);f.addRow('DLC',dlc)

@@ -78,6 +78,12 @@ def canonical_name(name,role,region='',updated=False,dlc=False):
         return base[:80-len(suffix)].rstrip()+suffix if suffix else base
     return slug(name if role=='korean' else name+' '+ROLES[role])
 
+def wua_patch_archive(path):
+    # Only an external, flat archive can be renamed without changing the
+    # names of loose Wii U replacement files or their internal layout.
+    path=Path(path)
+    return len(path.parts)==1 and path.suffix.lower() in ('.zip','.7z','.rar')
+
 def stamp(p,year,month=1,day=1):
     t=datetime.datetime(year,month or 1,day or 1).timestamp(); os.utime(p,(p.stat().st_atime,t))
 
@@ -315,12 +321,15 @@ class Store(Archive):
                 if edition['id']!=id and any(edition[k]!=v for k,v in shared.items()):
                     self.update(edition['id'],**shared)
     def rename_bundle(self,b,old,new):
-        if self.get(b['node'])['platform']=='WIIU' and b['role']=='patch':return
+        platform=self.get(b['node'])['platform']
+        names=list(json.loads(b['manifest']))
+        standalone_patch=platform=='WIIU' and b['role']=='patch' and len(names)==1 and wua_patch_archive(names[0])
+        if platform=='WIIU' and b['role']=='patch' and not standalone_patch:return
         if self.get(b['node'])['platform']=='3DS' and b['role']=='patch' and any(p.name.casefold() in ('code.ips','code.bps') or p.suffix.lower() not in (*BINARY_PATCH_SUFFIXES,'.zip','.rar','.7z') for p in self.bundle_files(b)):return
         root=self.bundle_root(b); files=self.bundle_files(b); manifest=json.loads(b['manifest'])
         if len(regular_files(root))!=len(files) or not files or b['role']=='aux' or any(p.parent!=root for p in files) or self.status(b)!=2:return
-        standalone_wua=self.get(b['node'])['platform']=='WIIU' and b['role'] in ('original','korean') and len(files)==1 and files[0].suffix.lower()=='.wua'
-        if (PLATFORMS.get(self.get(b['node'])['platform'],{}).get('keep') and not standalone_wua) or any(p.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi') for p in files):return
+        standalone_wua=platform=='WIIU' and b['role'] in ('original','korean','update','dlc') and len(files)==1 and files[0].suffix.lower()=='.wua'
+        if (PLATFORMS.get(self.get(b['node'])['platform'],{}).get('keep') and not (standalone_wua or standalone_patch)) or any(p.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi') for p in files):return
         if len(files)>1 and any(p.suffix.lower() in ('.zip','.7z','.rar') for p in files):return
         updated,dlc=self.applied_flags(b)
         oldbase=canonical_name(old,b['role'],b['region'],updated,dlc)
@@ -329,10 +338,10 @@ class Store(Archive):
         if b['role']=='original':candidates.extend([slug(old+' '+b['region']+'판'),slug(old)])
         if b['role']=='korean':candidates.insert(0,slug(old+' 한글판'))
         newbase=canonical_name(new,b['role'],b['region'],updated,dlc)
-        if standalone_wua:
-            target=newbase+'.wua'
+        if standalone_wua or standalone_patch:
+            target=newbase+files[0].suffix.lower()
             if files[0].name==target:return
-            if digest(files[0])!=manifest[files[0].name]:raise ValueError('등록 후 WUA 파일 내용이 변경되었습니다.')
+            if digest(files[0])!=manifest[files[0].name]:raise ValueError('등록 후 파일 내용이 변경되었습니다.')
             mapping={files[0].name:target}
         else:
             for candidate in dict.fromkeys(candidates):
@@ -522,15 +531,18 @@ class Store(Archive):
     def migrate_rom_names(self):
         # Retry only old canonical names, including trash; never rename arbitrary fixed layouts.
         changed=0;issues=[];backed=False
-        for role in ('original','korean'):
+        for role in ('original','korean','patch','update','dlc'):
             for b in [*self.bundles(role=role),*self.bundles(role=role,deleted=1)]:
                 row=self.get(b['node']);old=slug(row['name']+' 한글판') if role=='korean' else slug(row['name'])
                 updated,dlc=self.applied_flags(b)
                 if updated and row['platform']!='WIIU':continue
                 new=canonical_name(row['name'],role,b['region'],updated,dlc)
                 files=self.bundle_files(b)
-                wua=row['platform']=='WIIU' and len(files)==1 and files[0].parent==self.bundle_root(b) and files[0].suffix.lower()=='.wua' and files[0].name!=new+'.wua'
-                if not wua and (old==new or not any(p.name.startswith(old) and re.fullmatch(r'(?: \(\d+\))?\.[^/\\]+',p.name[len(old):]) for p in files)):continue
+                flat=row['platform']=='WIIU' and len(json.loads(b['manifest']))==1 and len(files)==1 and files[0].parent==self.bundle_root(b)
+                wua=flat and role in ('original','korean','update','dlc') and files[0].suffix.lower()=='.wua' and files[0].name!=new+'.wua'
+                patch=flat and role=='patch' and wua_patch_archive(files[0].name) and files[0].name!=new+files[0].suffix.lower()
+                if role in ('patch','update','dlc') and not (wua or patch):continue
+                if not (wua or patch) and (old==new or not any(p.name.startswith(old) and re.fullmatch(r'(?: \(\d+\))?\.[^/\\]+',p.name[len(old):]) for p in files)):continue
                 try:
                     if not backed:self.backup();backed=True
                     if self.rename_bundle(b,row['name'],row['name']):changed+=1
@@ -748,7 +760,7 @@ class Store(Archive):
         bid=uuid.uuid4().hex; root=self.role_path(id,role)/bid; root.mkdir(parents=True,exist_ok=False)
         base=canonical_name(row['name'],role,region,applied_update is not None or any(x.lower().startswith('0005000e') for x in wua_titles or ()),any(x.lower().startswith('0005000c') for x in wua_titles or ()))
         # Single files rename except fixed-name systems. Complex sets preserve exact names/paths to avoid broken references.
-        mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and not (code=='WIIU' and role=='patch') and not (code=='3DS' and role=='patch' and (src.name.casefold() in ('code.ips','code.bps') or len(k.parts)>1 or src.suffix.lower() not in (*BINARY_PATCH_SUFFIXES,'.zip','.7z','.rar'))) and (role=='patch' or not pinfo.get('keep') or (code=='WIIU' and role in ('original','korean','update','dlc') and src.suffix.lower()=='.wua' and len(k.parts)==1)) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
+        mapping={k:Path(base+src.suffix.lower()) if len(plan)==1 and role!='aux' and not (code=='WIIU' and role=='patch' and not wua_patch_archive(k)) and not (code=='3DS' and role=='patch' and (src.name.casefold() in ('code.ips','code.bps') or len(k.parts)>1 or src.suffix.lower() not in (*BINARY_PATCH_SUFFIXES,'.zip','.7z','.rar'))) and (role=='patch' or not pinfo.get('keep') or (code=='WIIU' and role in ('original','korean','update','dlc') and src.suffix.lower()=='.wua' and len(k.parts)==1)) and src.suffix.lower() not in ('.cue','.gdi','.m3u','.m3u8','.ccd') else k for k,src in plan.items()}
         # Flat CUE/M3U/CCD groups can be renamed safely when all internal references are rewritten.
         simple=not pinfo.get('keep') and role in ('original','korean') and len(plan)>1 and all(len(k.parts)==1 for k in plan) and not any(k.suffix.lower() in ('.gdi','.mds','.mdf','.toc','.sbi','.zip','.7z','.rar') for k in plan)
         if simple:
