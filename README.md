@@ -80,4 +80,4 @@ Windows용 개인 게임 시리즈·수집·파일 관리 프로그램. 게임�
 
 - v0.9.29: WUA 무분해 통합, 파일 등록/화면 최적화, 하위 미완료 노란색 표시 (배포 완료; 최신 main Windows CI 108개 + 독립 교차 1개 통과).
 
-- v0.9.30: Wii U 단일 한글패치 압축파일(ZIP/7z/RAR)을 게임명 한글패치 형식으로 등록하고 기존 등록분도 DB 백업 및 해시 확인 후 안전하게 이름 정리. 내부 파일/폴더 및 사용자 원본 보존. 업데이트/DLC 선택 창은 보관 파일명과 버전 표시, Title ID는 툴팁 유지. 게임명 변경 시 단일 업데이트/DLC WUA 이름도 갱신. Windows CI 및 배포 검증 중.
+- v0.9.30: Wii U 단일 한글패치 압축파일(ZIP/7z/RAR)을 게임명 한글패치 형식으로 등록하고 기존 등록분도 DB 백업 및 해시 확인 후 안전하게 이름 정리. 내부 파일/폴더 및 사용자 원본 보존. 업데이트/DLC 선택 창은 보관 파일명과 버전 표시, Title ID는 툴팁 유지. 게임명 변경 시 단일 업데이트/DLC WUA 이름도 갱신. 배포 완료. Windows CI 109개 통과(110개 중 Linux 전용 1개 제외), 공식 ZArchive 독립 교차 1개 통과. ZIP(1,292,754바이트) 및 SHA-256 자산 업로드 확인, CI 빌드 SHA-256과 릴리스 API 기록 일치. [CI](https://github.com/Propeex/Game-Archive/actions/runs/47042715089) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.30). 실제 사용자 파일, 네이티브 Windows DnD 및 자동 업데이트 설치는 미검증.

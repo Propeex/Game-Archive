@@ -104,4 +104,4 @@ README.md, docs/PROJECT.md, CHANGELOG.md를 읽고 실제 저장소 소스, 테�
 
 - v0.9.29: 직접 WUA 블록 통합 시 선택 타이틀 파일/해시/버전/경로 검증 유지, 참조 없는 경계 블록 가능. 본편 수집 완료 및 하위 미완료는 노란색(실제 상태/추천 유지), 화면 캐시는 한 읽기 스냅샷에만 제한.
 
-- v0.9.30: Wii U 단일 한글패치 압축파일(ZIP/7z/RAR)을 게임명 한글패치 형식으로 등록하고 기존 등록분도 DB 백업 및 해시 확인 후 안전하게 이름 정리. 내부 파일/폴더 및 사용자 원본 보존. 업데이트/DLC 선택 창은 보관 파일명과 버전 표시, Title ID는 툴팁 유지. 게임명 변경 시 단일 업데이트/DLC WUA 이름도 갱신. Windows CI 및 배포 검증 중.
+- v0.9.30: Wii U 단일 한글패치 압축파일(ZIP/7z/RAR)을 게임명 한글패치 형식으로 등록하고 기존 등록분도 DB 백업 및 해시 확인 후 안전하게 이름 정리. 내부 파일/폴더 및 사용자 원본 보존. 업데이트/DLC 선택 창은 보관 파일명과 버전 표시, Title ID는 툴팁 유지. 게임명 변경 시 단일 업데이트/DLC WUA 이름도 갱신. 배포 완료. Windows CI 109개 통과(110개 중 Linux 전용 1개 제외), 공식 ZArchive 독립 교차 1개 통과. ZIP(1,292,754바이트) 및 SHA-256 자산 업로드 확인, CI 빌드 SHA-256과 릴리스 API 기록 일치. [CI](https://github.com/Propeex/Game-Archive/actions/runs/47042715089) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.30). 실제 사용자 파일, 네이티브 Windows DnD 및 자동 업데이트 설치는 미검증.
