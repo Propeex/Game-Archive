@@ -938,13 +938,81 @@ class Main(QMainWindow):
 
 STYLE='''QWidget {background:#212121;color:#ececec;font-family:"Malgun Gothic","Segoe UI",sans-serif;font-size:13px;} QLabel#brand{font-size:21px;font-weight:700;color:#ededed;letter-spacing:1px;} QLabel#heading{font-size:29px;font-weight:700;padding:9px 0;} QLineEdit,QComboBox,QTreeWidget,QListWidget{background:#292929;border:1px solid #414141;border-radius:6px;padding:6px;selection-background-color:#505050;} QTreeWidget{background:#292929;padding:0;outline:0;} QTreeWidget::item{height:29px;border:0;background:#292929;} QTreeWidget::item:selected{background:#383838;color:#ffffff;border:0;outline:0;} QTreeWidget::item:focus{outline:0;} QTreeWidget::item:hover:!selected{background:#292929;} QTreeWidget::branch{background:#292929;border:0;border-image:none;image:none;} QTreeWidget::branch:selected{background:#292929;} QTreeWidget::branch:has-children:closed{image:url(@ASSET@/chevron-right.svg);} QTreeWidget::branch:has-children:open{image:url(@ASSET@/chevron-down.svg);} QPushButton{background:#303030;border:1px solid #454545;border-radius:7px;padding:8px 12px;} QPushButton:hover{background:#414141;} QProgressBar{background:#292929;border:1px solid #454545;border-radius:5px;text-align:center;min-height:20px;} QProgressBar::chunk{background:#656565;border-radius:4px;} QPushButton#archiveOnly:checked{background:#505050;border:1px solid #9c9c9c;} QPushButton:disabled{color:#777;background:#262626;} QPushButton::menu-indicator{image:none;width:0;} QComboBox::drop-down{border:0;width:18px;} QComboBox::down-arrow{image:url(@ASSET@/chevron-down.svg);width:12px;height:12px;} QGroupBox{border:1px solid #444;border-radius:8px;margin-top:15px;padding:12px;} QTabWidget::pane{border:1px solid #414141;border-radius:7px;padding:8px;} QTabBar::tab{background:#292929;padding:10px 15px;border-radius:5px;} QTabBar::tab:selected{background:#464646;color:#fff;} QFrame#drop{border:1px dashed #575757;border-radius:9px;} QFrame#filled{border:0;} QFrame#filecard{border:1px solid #454545;border-radius:8px;background:#292929;} QFrame#filecard QLabel{background:transparent;} QSplitter::handle{background:#383838;width:2px;} QMenu,QAbstractItemView{background:#292929;border:1px solid #444;outline:0;} QMenu::item:selected,QAbstractItemView::item:selected{background:#484848;} QScrollBar:vertical{background:#222;width:10px;} QScrollBar:horizontal{background:#222;height:10px;} QScrollBar::handle{background:#555;border-radius:4px;min-height:25px;min-width:25px;} QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;}'''.replace('@ASSET@',Path(__file__).parent.as_posix())
 
+APP_ID = 'GameArchive.Desktop'
+
+
+def taskbar_properties(root):
+    launcher = root / 'Game Archive.exe'
+    if not launcher.is_file():
+        return {}
+    # PKEY_AppUserModel_*: set relaunch metadata before the window ID.
+    return {2: f'"{launcher}"', 3: f'{launcher},0', 4: 'Game Archive', 5: APP_ID}
+
+
+def set_taskbar_properties(hwnd, properties):
+    """Write the HWND property store. None removes a value before destruction."""
+    import ctypes as c
+    from uuid import UUID
+
+    class PropertyKey(c.Structure):
+        _fields_ = [('fmtid', c.c_ubyte * 16), ('pid', c.c_uint32)]
+
+    class PropVariant(c.Structure):
+        # VT_LPWSTR or VT_EMPTY. Reserve the complete PROPVARIANT union.
+        _fields_ = [('vt', c.c_ushort), ('reserved', c.c_ushort * 3),
+                    ('value', c.c_wchar_p), ('padding', c.c_void_p)]
+
+    fmtid = (c.c_ubyte * 16).from_buffer_copy(UUID('9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3').bytes_le)
+    iid = UUID('886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99').bytes_le
+    store = c.c_void_p()
+    get_store = c.OleDLL('shell32').SHGetPropertyStoreForWindow
+    get_store.argtypes = [c.c_void_p, c.c_char_p, c.POINTER(c.c_void_p)]
+    get_store(hwnd, iid, c.byref(store))
+    table = c.cast(store, c.POINTER(c.POINTER(c.c_void_p)))[0]
+    release = c.WINFUNCTYPE(c.c_ulong, c.c_void_p)(table[2])
+    try:
+        set_value = c.WINFUNCTYPE(c.HRESULT, c.c_void_p, c.POINTER(PropertyKey),
+                                  c.POINTER(PropVariant))(table[6])
+        for pid, value in properties.items():
+            variant = PropVariant()
+            if value is not None:
+                variant.vt = 31  # VT_LPWSTR, borrowed for SetValue
+                variant.value = value
+            set_value(store, c.byref(PropertyKey(fmtid, pid)), c.byref(variant))
+    finally:
+        release(store)
+
+
+def configure_taskbar(app, window):
+    if sys.platform != 'win32':
+        return
+    props = taskbar_properties(ROOT)
+    if not props:
+        return
+    hwnd = int(window.winId())
+
+    def apply(values):
+        try:
+            set_taskbar_properties(hwnd, values)
+        except OSError as error:
+            from PySide6.QtCore import qWarning
+            qWarning(f'Game Archive taskbar: {error}')
+
+    apply(props)
+    app.aboutToQuit.connect(lambda: apply(dict.fromkeys(reversed(props))))
+
+
 def main():
     if sys.platform=='win32':
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('GameArchive.Desktop')
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
         except Exception:pass
     app=QApplication(sys.argv);app.setStyle('Fusion');app.setStyleSheet(STYLE);app.setApplicationName('Game Archive');app.setWindowIcon(QIcon(str(Path(__file__).with_name('archive.ico'))))
-    try:w=Main();w.show();return app.exec()
+    try:
+        w=Main()
+        configure_taskbar(app, w)
+        w.show()
+        return app.exec()
     except Exception as e:QMessageBox.critical(None,'시작 실패',str(e));return 1
 if __name__=='__main__':sys.exit(main())

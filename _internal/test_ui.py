@@ -434,4 +434,39 @@ class UITests(unittest.TestCase):
         self.assertIn('업데이트',labels);self.assertIn('한글 업데이트',labels)
         self.s.remove_tab(g,'korean_update');self.w.refresh(g);self.app.processEvents()
         self.assertFalse(any(t.tabText(i)=='한글 업데이트' for t in self.w.findChildren(QTabWidget) if not t.isHidden() for i in range(t.count())))
+class TaskbarTests(unittest.TestCase):
+    def test_launcher_path(self):
+        from app import taskbar_properties
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / '게임 보관함'
+            root.mkdir()
+            self.assertEqual(taskbar_properties(root), {})
+            exe = root / 'Game Archive.exe'
+            exe.touch()
+            props = taskbar_properties(root)
+            self.assertEqual(list(props), [2, 3, 4, 5])
+            self.assertEqual(props, {2: f'"{exe}"', 3: f'{exe},0',
+                                     4: 'Game Archive', 5: 'GameArchive.Desktop'})
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows shell required')
+    def test_native_taskbar_store(self):
+        import ctypes as c
+        from app import set_taskbar_properties
+        # Qt offscreen handles are not HWNDs. Use a hidden native window.
+        user = c.WinDLL('user32', use_last_error=True)
+        create = user.CreateWindowExW
+        create.restype = c.c_void_p
+        hwnd = create(0, 'STATIC', 'Archive test', 0, 0, 0, 1, 1, None, None, None, None)
+        if not hwnd:
+            raise c.WinError(c.get_last_error())
+        try:
+            props = {2: r'"C:\게임 폴더\Game Archive.exe"', 3: r'C:\게임 폴더\Game Archive.exe,0',
+                     4: 'Game Archive', 5: 'GameArchive.Desktop'}
+            set_taskbar_properties(hwnd, props)
+            set_taskbar_properties(hwnd, dict.fromkeys(reversed(props)))
+        finally:
+            user.DestroyWindow(c.c_void_p(hwnd))
+
+
 if __name__=='__main__':unittest.main()

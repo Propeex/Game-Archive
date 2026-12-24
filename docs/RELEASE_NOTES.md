@@ -1,3 +1,3 @@
-# Game Archive v0.9.30
+# Game Archive v0.9.31
 
-- Wii U 단일 한글패치 압축파일(ZIP/7z/RAR)을 게임명 한글패치 형식으로 등록하고 기존 등록분도 DB 백업 및 해시 확인 후 안전하게 이름 정리. 내부 파일/폴더 및 사용자 원본 보존. 업데이트/DLC 선택 창은 보관 파일명과 버전 표시, Title ID는 툴팁 유지. 게임명 변경 시 단일 업데이트/DLC WUA 이름도 갱신.
+- Windows 작업 표시줄에 고정한 아이콘으로 Game Archive.exe를 다시 실행하도록 수정. 기존 Python 아이콘은 고정 해제한 뒤 Game Archive.exe를 실행하고 새로 고정하세요.
