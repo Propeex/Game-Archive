@@ -77,16 +77,22 @@ class Editor(QDialog):
             first=dict(existing[0]) if existing else r
             self.platform=QLineEdit(label(first.get('platform','')));self.platform.setPlaceholderText('한글, 약칭, 영문 검색');self.model=QStringListModel([],self)
             self.alias_map={label(c):c for c in PLATFORMS};self.completer=QCompleter(self.model,self);self.completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion);self.completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive);self.platform.setCompleter(self.completer);self.completer.activated[str].connect(self.choose_platform);self.platform.textEdited.connect(self.platform_search);f.addRow('기종',self.platform)
+            self.exempt={slot['platform']:not slot['rom_required'] for slot in
+                         (parent.store.platform_rows(r['id'],False) if existing else [])}
+            self.no_rom=QCheckBox('이 기종 롬 필요 없음')
+            f.addRow('',self.no_rom)
             self.extra_platforms=QListWidget();self.extra_platforms.setMaximumHeight(90)
             for edition in existing[1:]:self.add_platform_item(edition['platform'])
-            f.addRow('추가 기종',self.extra_platforms)
+            f.addRow('추가 기종\n체크 시 롬 필요 없음',self.extra_platforms)
             row_buttons=QHBoxLayout();row_buttons.addWidget(button('기종 추가',self.add_platform));row_buttons.addWidget(button('선택 기종 제거',self.remove_platform));f.addRow(row_buttons)
-            self.no_rom=QCheckBox('위 기종 롬 필요 없음');self.no_rom.setChecked(not first.get('rom_required',1));f.addRow(self.no_rom)
             self.platform.textChanged.connect(self.rom_policy);self.rom_policy(self.platform.text())
         bb=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);bb.accepted.connect(self.validate);bb.rejected.connect(self.reject);l.addWidget(bb)
     def add_platform_item(self,code):
         if any(self.extra_platforms.item(i).data(USER)==code for i in range(self.extra_platforms.count())):return
         item=QListWidgetItem(label(code));item.setData(USER,code)
+        item.setCheckState(Qt.CheckState.Checked if code=='PC' or self.exempt.get(code,False) else Qt.CheckState.Unchecked)
+        if code=='PC':item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+        item.setToolTip('PC는 항상 롬 필요 없음' if code=='PC' else '체크하면 이 기종의 롬이 없어도 됩니다.')
         order=sort_platforms([code,*[self.extra_platforms.item(i).data(USER) for i in range(self.extra_platforms.count())]])
         self.extra_platforms.insertItem(order.index(code),item)
     def add_platform(self):
@@ -98,15 +104,20 @@ class Editor(QDialog):
             for code in picker.selected_codes():self.add_platform_item(code)
     def remove_platform(self):
         i=self.extra_platforms.currentRow()
-        if i>=0:self.extra_platforms.takeItem(i)
+        if i>=0:
+            item=self.extra_platforms.takeItem(i)
+            self.exempt[item.data(USER)]=item.checkState()==Qt.CheckState.Checked
     def platform_search(self,text):
         q=text.strip().casefold();self.model.setStringList(sorted(label(c) for c in PLATFORMS if q in search(c) or q in label(c).casefold()));self.completer.complete()
     def choose_platform(self,text):
         self.platform.setText(label(self.alias_map.get(text,text)))
     def rom_policy(self,text):
-        pc=self.alias_map.get(text,text).casefold()=='pc'
-        if pc:self.no_rom.setChecked(True)
-        self.no_rom.setEnabled(not pc)
+        code=self.alias_map.get(text,canonical_platform(text.strip()))
+        previous=getattr(self,'rom_code',None)
+        if previous in PLATFORMS:self.exempt[previous]=self.no_rom.isChecked()
+        self.rom_code=code
+        self.no_rom.setChecked(code=='PC' or self.exempt.get(code,False))
+        self.no_rom.setEnabled(code!='PC')
     def validate(self):
         if not self.name.text().strip():return QMessageBox.warning(self,'입력','이름을 입력하세요.')
         if self.kind in GAME_KINDS:
@@ -120,12 +131,16 @@ class Editor(QDialog):
             if not code:
                 matches=[c for c in PLATFORMS if t.casefold() in (c.casefold(),label(c).casefold(),PLATFORMS[c]['ko'].casefold())];code=matches[0] if len(matches)==1 else None
             if not code:return QMessageBox.warning(self,'기종','목록에서 기종을 선택하세요.')
+            if any(self.extra_platforms.item(i).data(USER)==code for i in range(self.extra_platforms.count())):
+                return QMessageBox.warning(self,'기종','추가 기종에 이미 있는 기종입니다.')
             self.choose_platform(code)
         self.accept()
     def values(self):
         v={'name':self.name.text().strip()}
         if self.kind in GAME_KINDS:
-            v.update(year=int(self.year.text()),month=int(self.month.text() or 1),day=int(self.day.text() or 1),date_precision=3 if self.day.text() else 2 if self.month.text() else 1,platform=self.alias_map[self.platform.text()],platforms=sort_platforms([self.alias_map[self.platform.text()],*[self.extra_platforms.item(i).data(USER) for i in range(self.extra_platforms.count())]]),rom_required=not self.no_rom.isChecked(),expected=1)
+            items=(self.extra_platforms.item(i) for i in range(self.extra_platforms.count()))
+            extra={item.data(USER):item.checkState()!=Qt.CheckState.Checked for item in items}
+            v.update(year=int(self.year.text()),month=int(self.month.text() or 1),day=int(self.day.text() or 1),date_precision=3 if self.day.text() else 2 if self.month.text() else 1,platform=self.alias_map[self.platform.text()],platforms=sort_platforms([self.alias_map[self.platform.text()],*extra]),extra_rom_required=extra,rom_required=not self.no_rom.isChecked(),expected=1)
         return v
 
 class DragText(QLabel):

@@ -6,6 +6,22 @@ class Tests(unittest.TestCase):
     def setUp(self):
         self.t=tempfile.TemporaryDirectory();self.base=Path(self.t.name);self.s=Store(self.base/'program',self.base/'metadata');self.series=self.s.create('series','메트로이드');self.game=self.s.create('game','제로 미션',self.series,2004,'GBA');self.src=self.base/'game (Japan) (Rev 1).gba';self.src.write_bytes(b'abcdef')
     def tearDown(self):self.s.db.close();self.t.cleanup()
+    def test_platform_rom_requirements(self):
+        g=self.game
+        codes=['GBA','WII','NS','PC']
+        def save(extra):
+            self.s.update_work(g,platforms=codes,platform='WII',rom_required=False,extra_rom_required=extra)
+        save({'GBA':True,'NS':False,'PC':True})
+        self.assertEqual([r['platform'] for r in self.s.platform_rows(g) if r['rom_required']],['GBA'])
+        self.assertEqual(self.s.collect(g),1)
+        save({'GBA':False})
+        self.assertEqual(self.s.collect(g),2)
+        self.s.db.close()
+        self.s=Store(self.base/'program',self.base/'metadata')
+        self.assertFalse(self.s.any_rom_required(g))
+        save({'NS':True})
+        self.assertEqual([r['platform'] for r in self.s.platform_rows(g) if r['rom_required']],['NS'])
+
     def make_wua_fixture(self,root):
         for title in ('0005000012345678_v0','0005000e12345678_v32','0005000c12345678_v1'):
             for part in ('code','content','meta'):(root/title/part).mkdir(parents=True,exist_ok=True)

@@ -186,13 +186,20 @@ class Store(Archive):
         codes=values.pop('platforms',None)
         if codes is None:return self.update(id,**values)
         selected=canonical_platform(values.pop('platform'))
-        required=values.pop('rom_required',True)
+        required=dict(values.pop('extra_rom_required',{}))
+        required[selected]=values.pop('rom_required',True)
         codes=self.validate_platforms(id,codes)
         if selected not in codes:raise ValueError('선택 기종이 올바르지 않습니다.')
         self.set_platforms(id,codes)
         self.update(id,**values)
-        slot=next(r for r in self.platform_rows(id) if r['platform']==selected)
-        self.update(slot['id'],rom_required=required)
+        # Bind flags to codes, not to display order or the original owner row.
+        with self.db:
+            for slot in self.platform_rows(id):
+                code=slot['platform']
+                if code in required:
+                    flag=int(code!='PC' and bool(required[code]))
+                    if flag!=slot['rom_required']:
+                        self.db.execute('UPDATE nodes SET rom_required=? WHERE id=?',(flag,slot['id']))
     def bases(self,id):
         return self.db.execute('SELECT n.* FROM related r JOIN nodes n ON n.id=r.base WHERE r.version=? ORDER BY n.name',(id,)).fetchall()
     def family(self,base):

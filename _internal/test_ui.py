@@ -395,6 +395,33 @@ class UITests(unittest.TestCase):
         editor=Editor(self.w,'game',self.s.get(g))
         self.assertTrue(editor.no_rom.isChecked())
         self.assertIn('롬 필요 없음',editor.no_rom.text())
+    def test_editor_platform_rom_flags(self):
+        from PySide6.QtCore import Qt
+        series=self.s.create('series','면제 테스트')
+        g=self.s.create('game','기종별 설정',series,2006,'WII')
+        def edit():return Editor(self.w,'game',self.s.get(g))
+        def items(e):
+            return {item.data(USER):item for item in
+                    (e.extra_platforms.item(i) for i in range(e.extra_platforms.count()))}
+        e=edit()
+        for code in ('NS','GC'):e.add_platform_item(code)
+        items(e)['GC'].setCheckState(Qt.CheckState.Checked)
+        self.s.update_work(g,**e.values())
+        e=edit()
+        self.assertEqual(e.values()['platform'],'GC')
+        self.assertTrue(e.no_rom.isChecked())
+        self.assertEqual(e.values()['extra_rom_required'],{'WII':True,'NS':True})
+        for item in items(e).values():item.setCheckState(Qt.CheckState.Checked)
+        self.s.update_work(g,**e.values())
+        self.assertFalse(self.s.any_rom_required(g))
+        self.assertEqual(self.s.collect(g),2)
+        e=edit()
+        self.assertEqual(e.values()['extra_rom_required'],{'WII':False,'NS':False})
+        items(e)['NS'].setCheckState(Qt.CheckState.Unchecked)
+        self.s.update_work(g,**e.values())
+        self.assertEqual(self.s.collect(g),1)
+        self.assertEqual(edit().values()['extra_rom_required'],{'WII':False,'NS':True})
+
     def test_multiplatform_editor_and_split(self):
         from PySide6.QtWidgets import QSplitter,QTabWidget
         series=self.s.create('series','동시 출시')

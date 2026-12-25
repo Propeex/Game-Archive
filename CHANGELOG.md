@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.32 — 2026-12-26
+
+- 작품 생성·정보 수정에서 기종별로 롬 필요 여부를 설정합니다. 첫 기종은 ‘이 기종 롬 필요 없음’, 추가 기종은 목록에서 면제할 기종에 체크하세요. 기존 설정과 PC 자동 면제는 유지됩니다.
+
 ## 0.9.31 — 2026-12-25
 
 - Windows 작업 표시줄에 고정한 아이콘으로 Game Archive.exe를 다시 실행하도록 수정. 기존 Python 아이콘은 고정 해제한 뒤 Game Archive.exe를 실행하고 새로 고정하세요. Windows CI 111개 통과, 1개 제외. ZArchive 독립 교차 검사 통과. ZIP 및 SHA-256 업로드와 빌드 해시 일치 확인. [CI](https://github.com/Propeex/Game-Archive/actions/runs/51652671532) / [릴리스](https://github.com/Propeex/Game-Archive/releases/tag/v0.9.31). 실제 Windows 탐색기에서 고정·재실행 및 자동 업데이트 설치는 미검증.
